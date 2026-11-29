@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Clash · 余烬对决 — 双人对战格斗</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #160d12; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  #wrap { width: min(100vw, 160vh); aspect-ratio: 1280 / 800; }
+  canvas { display: block; width: 100%; height: 100%; background: #241a3d; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800" role="img"
+    aria-label="Ember Clash 余烬对决：绮罗对奥林的双人对战格斗游戏"></canvas>
+</div>
+<p class="sr-only">操作：P1 用 A/D 移动、W 跳、S 格挡、F 轻击、G 重击、H 绝招；
+P2 用方向键移动跳跃格挡、K 轻击、L 重击、分号绝招。回车开始，P 暂停，R 重开，Q 回标题，M 静音。</p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,366 @@
+// main.js — 主循环与回合流程：标题 → 回合牌 → 对战 → 回合结束 → 整场胜者。
+// 计时、胜负判定、命中停顿、屏幕震动都在这里；调试手柄也挂在这里。
+
+import {
+  CANVAS_W, CANVAS_H, GROUND_Y, ROUND_TIME, ROUNDS_TO_WIN,
+  INTRO_TIME, ROUND_END_TIME, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON,
+  KIRA, OLIN,
+} from './config.js';
+import { Input } from './input.js';
+import { SoundBank } from './audio.js';
+import { Fighter } from './fighter.js';
+import { resolveCombat, resolveWaves, canUseSpecial, spendSpecial, Wave } from './combat.js';
+import { Embers, drawStage } from './stage.js';
+import {
+  Particles, FloatTexts, drawFighter, drawHUD, drawCenterBanner,
+  drawTitle, drawMatchEnd,
+} from './render.js';
+import { shotParam, stageShot, markReady } from './shots.js';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const game = {
+  scene: 'title', // title | intro | fight | roundEnd | matchEnd
+  a: new Fighter(KIRA, 0),
+  b: new Fighter(OLIN, 1),
+  round: 1,
+  secondsLeft: ROUND_TIME,
+  hitstopT: 0,
+  shakeMag: 0,
+  shakeT: 0,
+  waves: [],
+  particles: new Particles(),
+  floats: new FloatTexts(),
+  embers: new Embers(),
+  input: new Input(),
+  sound: new SoundBank(),
+  frozen: false,
+  paused: false,
+  matchWinner: null,
+  roundWinner: null,
+  roundEndReason: '',
+  introT: 0,
+  roundEndT: 0,
+  time: 0,
+  prevJump: [false, false],
+};
+
+// 特效接口：combat.js 只通过它触发画面反馈。
+const fx = {
+  sparks: (x, y, color, n) => game.particles.sparks(x, y, color, n),
+  floatText: (x, y, text, color) => game.floats.add(x, y, text, color),
+  hitstop: (sec) => { game.hitstopT = Math.max(game.hitstopT, sec); },
+  shake: (px) => { game.shakeMag = Math.max(game.shakeMag, px); game.shakeT = 0.35; },
+};
+game.fx = fx; // 摆拍（shots.js）也要用同一套特效接口
+
+// 只读调试手柄：window.__emberClash，属性每次读取都是最新值。
+const debugHandle = {};
+Object.defineProperties(debugHandle, {
+  scene: { get: () => game.scene },
+  hp1: { get: () => game.a.hp },
+  hp2: { get: () => game.b.hp },
+  energy1: { get: () => Math.round(game.a.energy) },
+  energy2: { get: () => Math.round(game.b.energy) },
+  x1: { get: () => Math.round(game.a.x) },
+  x2: { get: () => Math.round(game.b.x) },
+  y1: { get: () => Math.round(game.a.y) },
+  y2: { get: () => Math.round(game.b.y) },
+  action1: { get: () => game.a.action },
+  action2: { get: () => game.b.action },
+  round: { get: () => game.round },
+  wins1: { get: () => game.a.wins },
+  wins2: { get: () => game.b.wins },
+  secondsLeft: { get: () => Math.ceil(game.secondsLeft) },
+  ready: { get: () => document.documentElement.getAttribute('data-ready') === 'ready' },
+  frozen: { get: () => game.frozen },
+  paused: { get: () => game.paused },
+});
+debugHandle.snapshot = () => ({
+  scene: debugHandle.scene, hp1: debugHandle.hp1, hp2: debugHandle.hp2,
+  energy1: debugHandle.energy1, energy2: debugHandle.energy2,
+  x1: debugHandle.x1, x2: debugHandle.x2, y1: debugHandle.y1, y2: debugHandle.y2,
+  action1: debugHandle.action1, action2: debugHandle.action2,
+  round: debugHandle.round, wins1: debugHandle.wins1, wins2: debugHandle.wins2,
+  secondsLeft: debugHandle.secondsLeft,
+});
+Object.freeze(debugHandle);
+window.__emberClash = debugHandle;
+
+function startMatch() {
+  game.a.wins = 0;
+  game.b.wins = 0;
+  game.round = 1;
+  game.matchWinner = null;
+  startRound();
+}
+
+function startRound() {
+  game.a.reset(400, 1);
+  game.b.reset(880, -1);
+  game.waves = [];
+  game.particles = new Particles();
+  game.floats = new FloatTexts();
+  game.secondsLeft = ROUND_TIME;
+  game.hitstopT = 0;
+  game.shakeMag = 0;
+  game.scene = 'intro';
+  game.introT = 0;
+  game.input.clearBuffers();
+}
+
+function beginFight() {
+  game.scene = 'fight';
+  game.sound.playRoundBell();
+}
+
+function endRound(winner, reason) {
+  game.roundWinner = winner;
+  game.roundEndReason = reason;
+  game.scene = 'roundEnd';
+  game.roundEndT = 0;
+  if (winner) {
+    winner.wins += 1;
+    winner.winPose();
+    const loser = winner === game.a ? game.b : game.a;
+    if (loser.state !== 'ko') loser.fallDown();
+    if (winner.wins >= ROUNDS_TO_WIN) game.sound.playWin();
+  } else {
+    // 平局：两人都站着，重打本回合
+    game.a.state = 'idle'; game.b.state = 'idle';
+  }
+}
+
+function endMatch() {
+  game.scene = 'matchEnd';
+  game.matchWinner = game.a.wins > game.b.wins ? game.a : game.b;
+}
+
+function toTitle() {
+  game.scene = 'title';
+  game.a.reset(270, 1);
+  game.b.reset(1010, -1);
+  game.a.state = 'idle'; game.b.state = 'idle';
+  game.paused = false;
+}
+
+// 全局键：回车开始、P 暂停、R 重开、Q 回标题、M 静音。
+game.input.onKeyDown = (code) => {
+  game.sound.ensure();
+  if (code === 'KeyM') { game.sound.toggleMute(); return; }
+  if (code === 'Enter') {
+    if (game.scene === 'title') startMatch();
+    else if (game.scene === 'matchEnd') startMatch();
+    return;
+  }
+  if (code === 'KeyQ') {
+    if (game.scene !== 'title') toTitle();
+    return;
+  }
+  if (code === 'KeyR') {
+    if (game.scene === 'fight' || game.scene === 'roundEnd' || game.scene === 'matchEnd' || game.scene === 'intro') startMatch();
+    return;
+  }
+  if (code === 'KeyP') {
+    if (game.scene === 'fight' || game.scene === 'intro') game.paused = !game.paused;
+  }
+};
+
+function inRect(p, r) {
+  return p && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+function handleClicks() {
+  const click = game.input.takeClick();
+  if (!click) return;
+  game.sound.ensure();
+  if (game.scene === 'title' && inRect(click, START_BUTTON)) startMatch();
+  else if (game.scene === 'matchEnd') {
+    if (inRect(click, REMATCH_BUTTON)) startMatch();
+    else if (inRect(click, TITLE_BUTTON)) toTitle();
+  }
+}
+
+function fighterIntent(p, f) {
+  const input = game.input;
+  const move = (input.held(p, 'right') ? 1 : 0) - (input.held(p, 'left') ? 1 : 0);
+  const jumpHeld = input.held(p, 'jump');
+  const jump = jumpHeld && !game.prevJump[p];
+  game.prevJump[p] = jumpHeld;
+  const dash = input.takeDash(p);
+  return {
+    move,
+    jump,
+    block: input.held(p, 'block'),
+    dashDir: dash === 'left' ? -1 : dash === 'right' ? 1 : 0,
+  };
+}
+
+function tryBufferedAttacks() {
+  for (let p = 0; p < 2; p++) {
+    const f = p === 0 ? game.a : game.b;
+    if (f.state === 'ko' || f.state === 'win' || f.state === 'hit') continue;
+    if (f.state !== 'idle' && f.state !== 'walk' && f.state !== 'jump' && f.state !== 'dash' && f.state !== 'block') continue;
+    const kind = game.input.takeBufferedMove(p);
+    if (!kind) continue;
+    if (kind === 'special') {
+      if (!canUseSpecial(f)) continue;
+      spendSpecial(f);
+      f.startAttack('special');
+      game.sound.playSpecial();
+      if (f.def.id === 'olin') {
+        game.waves.push(new Wave(f.x + f.facing * 60, f.facing, f.def));
+      }
+      continue;
+    }
+    if (!f.onGround) {
+      if (kind === 'light') f.startAttack('airLight');
+      continue;
+    }
+    f.startAttack(kind);
+  }
+}
+
+function updateFight(dt) {
+  // 计时
+  game.secondsLeft -= dt;
+  if (game.secondsLeft <= 0) {
+    game.secondsLeft = 0;
+    const winner = game.a.hp === game.b.hp ? null : (game.a.hp > game.b.hp ? game.a : game.b);
+    endRound(winner, 'time');
+    return;
+  }
+
+  // 朝向：站立时永远面对对手
+  for (const [f, o] of [[game.a, game.b], [game.b, game.a]]) {
+    if (f.onGround && f.state !== 'attack' && f.state !== 'hit' && f.state !== 'ko') {
+      f.facing = f.x < o.x ? 1 : -1;
+    }
+  }
+
+  tryBufferedAttacks();
+  const evA = game.a.update(dt, fighterIntent(0, game.a), true);
+  const evB = game.b.update(dt, fighterIntent(1, game.b), true);
+  if (evA === 'jump') game.sound.playJump();
+  if (evB === 'jump') game.sound.playJump();
+  if (evA === 'dash' || evB === 'dash') game.sound.playDash();
+
+  // 身体碰撞：两人不能穿过对方，保持最小间距
+  const minGap = game.a.halfW + game.b.halfW;
+  const gapNow = game.b.x - game.a.x;
+  if (Math.abs(gapNow) < minGap) {
+    const push = (minGap - Math.abs(gapNow)) / 2;
+    const sgn = gapNow >= 0 ? 1 : -1;
+    game.a.x -= sgn * push;
+    game.b.x += sgn * push;
+    game.a.x = Math.max(90 + game.a.halfW, Math.min(1190 - game.a.halfW, game.a.x));
+    game.b.x = Math.max(90 + game.b.halfW, Math.min(1190 - game.b.halfW, game.b.x));
+  }
+
+  // 命中判定（双向）
+  const hitA = resolveCombat(game.a, game.b, fx, game.waves);
+  const hitB = resolveCombat(game.b, game.a, fx, game.waves);
+  if (hitA && !hitA.blocked) { if (hitA.kind === 'light') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
+  if (hitB && !hitB.blocked) { if (hitB.kind === 'light') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
+  if ((hitA && hitA.blocked) || (hitB && hitB.blocked)) game.sound.playBlock();
+
+  // 冲击波
+  for (const w of game.waves) w.update(dt);
+  resolveWaves(game.waves, game.a, fx);
+  resolveWaves(game.waves, game.b, fx);
+  game.waves = game.waves.filter((w) => !w.dead);
+
+  // KO 判定
+  if (!game.a.alive || !game.b.alive) {
+    const winner = game.a.alive ? game.a : game.b.alive ? game.b : null;
+    game.sound.playKO();
+    endRound(winner, 'ko');
+  }
+}
+
+function update(dt) {
+  game.time += dt;
+  game.embers.update(dt, game.time);
+  if (game.scene === 'intro') {
+    game.introT += dt;
+    if (game.introT >= INTRO_TIME) beginFight();
+  } else if (game.scene === 'fight') {
+    if (game.hitstopT > 0) {
+      game.hitstopT -= dt;
+    } else {
+      updateFight(dt);
+    }
+  } else if (game.scene === 'roundEnd') {
+    game.roundEndT += dt;
+    game.a.update(dt, { move: 0, jump: false, block: false, dashDir: 0 }, false);
+    game.b.update(dt, { move: 0, jump: false, block: false, dashDir: 0 }, false);
+    if (game.roundEndT >= ROUND_END_TIME) {
+      if (game.roundWinner && game.roundWinner.wins >= ROUNDS_TO_WIN) endMatch();
+      else if (!game.roundWinner) startRound(); // 平局重打
+      else { game.round += 1; startRound(); }
+    }
+  }
+  game.particles.update(dt);
+  game.floats.update(dt);
+  if (game.shakeT > 0) {
+    game.shakeT -= dt;
+    if (game.shakeT <= 0) game.shakeMag = 0;
+  }
+}
+
+function render() {
+  ctx.save();
+  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+  if (game.shakeMag > 0) {
+    ctx.translate((Math.random() - 0.5) * game.shakeMag, (Math.random() - 0.5) * game.shakeMag);
+  }
+  drawStage(ctx, game.embers, game.time);
+
+  if (game.scene === 'title') {
+    drawFighter(ctx, game.a, game.time);
+    drawFighter(ctx, game.b, game.time);
+    drawTitle(ctx, game.a, game.b, game.time, game.input.mouse);
+  } else {
+    drawFighter(ctx, game.a, game.time);
+    drawFighter(ctx, game.b, game.time);
+    game.particles.draw(ctx);
+    game.floats.draw(ctx);
+    drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round);
+    if (game.scene === 'intro') {
+      drawCenterBanner(ctx, 'ROUND ' + game.round, game.introT > INTRO_TIME * 0.55 ? 'FIGHT!' : 'READY');
+    } else if (game.scene === 'roundEnd') {
+      if (game.roundWinner) {
+        drawCenterBanner(ctx, game.roundEndReason === 'ko' ? 'K.O.!' : '时间到', game.roundWinner.def.nameZh + ' 赢下这一回合');
+      } else {
+        drawCenterBanner(ctx, '平局', '重新打这一回合');
+      }
+    } else if (game.scene === 'matchEnd' && game.matchWinner) {
+      drawMatchEnd(ctx, game.matchWinner, game.a, game.b, game.input.mouse);
+    }
+    if (game.paused) {
+      drawCenterBanner(ctx, '已暂停', '按 P 继续 · R 重开 · Q 回标题');
+    }
+  }
+  ctx.restore();
+}
+
+// 摆拍模式：按 ?shot= 摆好场面，画一帧，标记就绪，循环冻结。
+const shot = shotParam();
+if (shot) {
+  stageShot(game, shot);
+  render();
+  markReady();
+} else {
+  toTitle();
+  let last = performance.now();
+  const loop = (now) => {
+    const dt = Math.min(1 / 30, (now - last) / 1000);
+    last = now;
+    handleClicks();
+    if (!game.paused) update(dt);
+    render();
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}

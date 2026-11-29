@@ -1,0 +1,440 @@
+// render.js — 画面渲染：两名格斗家的剪影、血条能量条倒计时、火花与飘字、
+// 回合牌、胜者大字、标题画面。所有图都是现画的矢量造型，没有贴图。
+
+import { CANVAS_W, CANVAS_H, GROUND_Y, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON } from './config.js';
+
+export class Particles {
+  constructor() { this.list = []; }
+  sparks(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 120 + Math.random() * 380;
+      this.list.push({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60,
+        life: 0.28 + Math.random() * 0.3, t: 0, color, size: 2 + Math.random() * 3.5,
+      });
+    }
+  }
+  update(dt) {
+    for (const p of this.list) {
+      p.t += dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vy += 900 * dt; p.vx *= (1 - dt * 2);
+    }
+    this.list = this.list.filter((p) => p.t < p.life);
+  }
+  draw(ctx) {
+    for (const p of this.list) {
+      ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+export class FloatTexts {
+  constructor() { this.list = []; }
+  add(x, y, text, color) { this.list.push({ x, y, text, color, t: 0 }); }
+  update(dt) {
+    for (const f of this.list) { f.t += dt; f.y -= 55 * dt; }
+    this.list = this.list.filter((f) => f.t < 0.9);
+  }
+  draw(ctx) {
+    ctx.textAlign = 'center';
+    for (const f of this.list) {
+      ctx.globalAlpha = Math.max(0, 1 - f.t / 0.9);
+      ctx.font = 'bold 26px sans-serif';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function limb(ctx, x1, y1, x2, y2, w, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = w;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+
+// 画一名格斗家：按 state 摆姿势。x 是脚底中心，y 是脚底高度。
+export function drawFighter(ctx, f, t) {
+  const c = f.def.colors;
+  const dir = f.facing;
+  const bob = Math.sin(t * 3 + f.index * 2) * 3;
+  const flash = f.flashT > 0;
+
+  ctx.save();
+  if (f.state === 'ko') {
+    // 倒地：横躺在地上
+    ctx.translate(f.x, GROUND_Y + 6);
+    ctx.rotate(dir * 0.06);
+    ctx.globalAlpha = 0.92;
+    drawBodyLying(ctx, f, c);
+    ctx.restore();
+    return;
+  }
+
+  // 影子
+  const airH = Math.max(0, GROUND_Y - f.y);
+  ctx.fillStyle = `rgba(0,0,0,${Math.max(0.12, 0.35 - airH / 900)})`;
+  ctx.beginPath();
+  ctx.ellipse(f.x, GROUND_Y + 14, 46 - Math.min(20, airH / 12), 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(f.x, f.y + bob * (f.state === 'idle' ? 1 : 0.3));
+  if (flash) ctx.globalAlpha = 0.85;
+
+  const slim = f.def.id === 'kira';
+  const lean = f.state === 'hit' ? -dir * 0.22 : f.state === 'attack' ? dir * 0.10 : 0;
+  ctx.rotate(lean);
+
+  const hipY = slim ? -58 : -62;
+  const shoulderY = slim ? -104 : -108;
+  const headY = slim ? -128 : -132;
+  const headR = slim ? 15 : 17;
+
+  // 腿
+  const legSwing = f.state === 'walk' ? Math.sin(f.walkPhase) * 14 : f.state === 'dash' ? 18 : 4;
+  const legLen = slim ? 58 : 56;
+  limb(ctx, 0, hipY, -12 - legSwing, 0, slim ? 9 : 12, c.dark);
+  limb(ctx, 0, hipY, 12 + legSwing, 0, slim ? 9 : 12, c.dark);
+  // 靴
+  ctx.fillStyle = c.dark;
+  ctx.fillRect(-16 - legSwing, -8, 14, 8);
+  ctx.fillRect(8 + legSwing, -8, 14, 8);
+
+  // 躯干
+  ctx.fillStyle = flash ? '#ffffff' : c.main;
+  ctx.beginPath();
+  if (slim) {
+    ctx.moveTo(-13, hipY); ctx.lineTo(-16, shoulderY); ctx.lineTo(16, shoulderY); ctx.lineTo(13, hipY);
+  } else {
+    ctx.moveTo(-20, hipY); ctx.lineTo(-22, shoulderY); ctx.lineTo(22, shoulderY); ctx.lineTo(20, hipY);
+  }
+  ctx.closePath(); ctx.fill();
+  // 腰带 / 胸甲线
+  ctx.fillStyle = c.accent;
+  ctx.fillRect(-14, hipY - 6, 28, 5);
+  if (!slim) {
+    ctx.fillStyle = c.light;
+    ctx.fillRect(-20, shoulderY + 2, 40, 6);
+  }
+
+  // 肩甲（奥林）/ 围巾（绮罗）
+  if (!slim) {
+    ctx.fillStyle = c.light;
+    ctx.beginPath(); ctx.arc(-20, shoulderY + 4, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(20, shoulderY + 4, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = c.dark;
+    ctx.beginPath(); ctx.arc(-20, shoulderY + 4, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(20, shoulderY + 4, 6, 0, Math.PI * 2); ctx.fill();
+  } else {
+    ctx.fillStyle = c.cloth;
+    const wave = Math.sin(t * 4 + f.index) * 5;
+    ctx.beginPath();
+    ctx.moveTo(-dir * 8, shoulderY + 4);
+    ctx.quadraticCurveTo(-dir * 34, shoulderY + 2 + wave, -dir * 46, shoulderY - 8 + wave);
+    ctx.quadraticCurveTo(-dir * 30, shoulderY + 12, -dir * 8, shoulderY + 12);
+    ctx.closePath(); ctx.fill();
+  }
+
+  // 头
+  ctx.fillStyle = flash ? '#ffffff' : c.skin;
+  ctx.beginPath(); ctx.arc(0, headY, headR, 0, Math.PI * 2); ctx.fill();
+  // 发
+  ctx.fillStyle = c.hair;
+  ctx.beginPath();
+  if (slim) {
+    ctx.moveTo(-headR, headY - 4);
+    ctx.quadraticCurveTo(-headR - 4, headY - headR - 8, 2, headY - headR - 4);
+    ctx.quadraticCurveTo(headR + 2, headY - headR - 2, headR, headY - 2);
+    ctx.quadraticCurveTo(headR - 8, headY - headR + 4, -headR, headY - 4);
+    // 束发飘带
+    ctx.moveTo(-6, headY - headR);
+    ctx.quadraticCurveTo(-dir * 26, headY - headR - 6 + Math.sin(t * 5) * 4, -dir * 34, headY - headR + 10);
+    ctx.quadraticCurveTo(-dir * 16, headY - headR + 2, -6, headY - headR + 2);
+  } else {
+    ctx.arc(0, headY - 4, headR - 1, Math.PI, 0);
+    ctx.fillRect(-headR, headY - 6, headR * 2, 6);
+  }
+  ctx.fill();
+  // 眼
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(dir * 5, headY - 3, 4, 3);
+
+  drawArms(ctx, f, c, shoulderY, slim, t);
+  ctx.restore();
+}
+
+function drawBodyLying(ctx, f, c) {
+  // 横躺：头朝 facing 的反方向
+  const dir = f.facing;
+  ctx.fillStyle = c.main;
+  ctx.fillRect(-58, -16, 96, 26);
+  ctx.fillStyle = c.skin;
+  ctx.beginPath(); ctx.arc(-66, -4, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = c.hair;
+  ctx.beginPath(); ctx.arc(-68, -10, 13, Math.PI * 0.8, Math.PI * 2.1); ctx.fill();
+  ctx.fillStyle = c.dark;
+  ctx.fillRect(28, -14, 26, 10);
+  ctx.fillRect(30, 2, 24, 9);
+  ctx.strokeStyle = c.accent;
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(-20, -20); ctx.lineTo(30, -20); ctx.stroke();
+  // 晕眩星星
+  ctx.fillStyle = '#ffd76a';
+  for (let i = 0; i < 3; i++) {
+    const a = -0.9 + i * 0.5;
+    ctx.beginPath();
+    ctx.arc(-66 + Math.cos(a) * 26, -34 + Math.sin(a) * 10, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawArms(ctx, f, c, shoulderY, slim, t) {
+  const dir = f.facing;
+  const st = f.state;
+  const kind = f.attackKind;
+  const move = kind ? f.def.moves[kind] : null;
+  const atkT = move ? f.stateT : 0;
+  const armLen = slim ? 34 : 30;
+
+  let front = { x: dir * 16, y: shoulderY + 26 };
+  let back = { x: -dir * 12, y: shoulderY + 28 };
+  let weapon = null;
+
+  if (st === 'block') {
+    front = { x: dir * 22, y: shoulderY + 8 };
+    back = { x: dir * 20, y: shoulderY + 30 };
+  } else if (st === 'attack' && move) {
+    const phase = atkT < move.startup ? atkT / move.startup : 1;
+    const reach = (kind === 'light' ? 46 : kind === 'heavy' ? 62 : 58) * (0.4 + 0.6 * phase);
+    front = { x: dir * (18 + reach), y: shoulderY + (kind === 'heavy' ? 6 : 18) };
+    back = { x: dir * 8, y: shoulderY + 34 };
+    if (slim) weapon = { x1: dir * 14, y1: shoulderY + 16, x2: front.x + dir * 34, y2: front.y - 6 };
+  } else if (st === 'win') {
+    front = { x: dir * 10, y: shoulderY - 52 };
+    back = { x: -dir * 18, y: shoulderY + 20 };
+    if (slim) weapon = { x1: dir * 8, y1: shoulderY - 40, x2: dir * 22, y2: shoulderY - 78 };
+  } else if (st === 'hit') {
+    front = { x: -dir * 14, y: shoulderY + 10 };
+    back = { x: -dir * 20, y: shoulderY + 30 };
+  } else {
+    const swing = Math.sin(t * 3 + f.index * 2) * 4;
+    front = { x: dir * 16, y: shoulderY + 26 + swing };
+    back = { x: -dir * 12, y: shoulderY + 28 - swing };
+  }
+
+  // 后臂
+  limb(ctx, -dir * 6, shoulderY + 4, back.x, back.y, slim ? 8 : 11, c.dark);
+  // 前臂
+  limb(ctx, dir * 6, shoulderY + 4, front.x, front.y, slim ? 8 : 11, f.flashT > 0 ? '#ffffff' : c.main);
+  // 拳
+  ctx.fillStyle = f.flashT > 0 ? '#ffffff' : c.skin;
+  ctx.beginPath(); ctx.arc(front.x, front.y, slim ? 7 : 10, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(back.x, back.y, slim ? 7 : 10, 0, Math.PI * 2); ctx.fill();
+  // 绮罗的剑
+  if (weapon) {
+    ctx.strokeStyle = '#e8f2ff';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(weapon.x1, weapon.y1); ctx.lineTo(weapon.x2, weapon.y2); ctx.stroke();
+    ctx.strokeStyle = '#ffd76a';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(weapon.x1, weapon.y1); ctx.lineTo(weapon.x1 + dir * 10, weapon.y1 + 2); ctx.stroke();
+  }
+  // 格挡光弧
+  if (st === 'block') {
+    ctx.strokeStyle = 'rgba(127, 212, 255, 0.85)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(dir * 30, shoulderY + 18, 34, -1.2, 1.2);
+    ctx.stroke();
+  }
+}
+
+// 血条、能量槽、倒计时、回合胜点
+export function drawHUD(ctx, a, b, secondsLeft, round) {
+  ctx.save();
+  ctx.textAlign = 'left';
+  // 绮罗血条（左）
+  bar(ctx, 40, 26, 480, 26, a.hp / a.maxHp, '#ff5a3c', '#7a1508', false);
+  // 奥林血条（右）
+  bar(ctx, 760, 26, 480, 26, b.hp / b.maxHp, '#7fa8bc', '#1d303c', true);
+  // 名字
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('绮罗 KIRA', 44, 78);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#a8c8d8';
+  ctx.fillText('奥林 OLIN', 1236, 78);
+  // 倒计时
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1d1420';
+  ctx.beginPath(); ctx.arc(640, 44, 34, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ffc93d'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = secondsLeft <= 10 ? '#ff5a3c' : '#ffe9b0';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText(String(Math.max(0, Math.ceil(secondsLeft))), 640, 55);
+  // 能量槽
+  energyBar(ctx, 40, 88, 300, 10, a.energy / 100, '#ffc93d');
+  energyBar(ctx, 940, 88, 300, 10, b.energy / 100, '#9fd8e8');
+  ctx.font = '12px sans-serif';
+  ctx.fillStyle = '#e8d8b0';
+  ctx.textAlign = 'left';
+  ctx.fillText('能量 ENERGY', 44, 112);
+  ctx.textAlign = 'right';
+  ctx.fillText('能量 ENERGY', 1236, 112);
+  // 回合胜点
+  pips(ctx, 44, 122, a.wins, '#ffc93d');
+  pips(ctx, 1236, 122, b.wins, '#9fd8e8');
+  ctx.restore();
+}
+
+function bar(ctx, x, y, w, h, frac, color, dark, flip) {
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+  ctx.fillStyle = dark;
+  ctx.fillRect(x, y, w, h);
+  const fw = Math.max(0, w * Math.min(1, frac));
+  const grad = ctx.createLinearGradient(x, y, x + w, y);
+  grad.addColorStop(0, color);
+  grad.addColorStop(1, '#ffffff');
+  ctx.fillStyle = grad;
+  if (flip) ctx.fillRect(x + w - fw, y, fw, h);
+  else ctx.fillRect(x, y, fw, h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, w, h);
+}
+
+function energyBar(ctx, x, y, w, h, frac, color) {
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+  ctx.fillStyle = '#2a2a2a';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, Math.max(0, w * frac), h);
+  // 一段绝招的刻度线
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(x + w / 2 - 1, y, 2, h);
+}
+
+function pips(ctx, x, y, wins, color) {
+  for (let i = 0; i < 2; i++) {
+    ctx.beginPath();
+    ctx.arc(x + i * 24, y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = i < wins ? color : 'rgba(255,255,255,0.18)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+export function drawCenterBanner(ctx, title, sub) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(20, 10, 16, 0.55)';
+  ctx.fillRect(0, 300, CANVAS_W, 130);
+  ctx.font = 'bold 64px sans-serif';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+  ctx.strokeText(title, 640, 360);
+  ctx.fillStyle = '#ffe9b0';
+  ctx.fillText(title, 640, 360);
+  if (sub) {
+    ctx.font = '28px sans-serif';
+    ctx.fillStyle = '#ffd76a';
+    ctx.fillText(sub, 640, 405);
+  }
+  ctx.restore();
+}
+
+function drawButton(ctx, rect, label, hover) {
+  ctx.save();
+  ctx.fillStyle = hover ? '#ff8a3d' : '#e8442e';
+  ctx.beginPath();
+  ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd76a';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 9);
+  ctx.restore();
+}
+
+function controlsText(ctx) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#e8d8b0';
+  ctx.font = '20px sans-serif';
+  ctx.fillText('P1 绮罗： A / D 移动　W 跳　S 格挡　F 轻击　G 重击　H 绝招', 640, 480);
+  ctx.fillText('P2 奥林： ← / → 移动　↑ 跳　↓ 格挡　K 轻击　L 重击　；绝招', 640, 512);
+  ctx.fillStyle = '#c9b48a';
+  ctx.font = '17px sans-serif';
+  ctx.fillText('三局两胜 · 每局 60 秒 · 双点方向键冲刺 · 空中可轻击 · 跳跃可躲冲击波', 640, 546);
+  ctx.fillText('P 暂停　R 重开　Q 回标题　M 静音　·　回车开始', 640, 574);
+  ctx.restore();
+}
+
+export function drawTitle(ctx, a, b, t, mouse) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  // 标题
+  ctx.font = 'bold 92px sans-serif';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(20,8,4,0.85)';
+  ctx.strokeText('EMBER CLASH', 640, 150);
+  const grad = ctx.createLinearGradient(420, 80, 860, 160);
+  grad.addColorStop(0, '#ff8a3d');
+  grad.addColorStop(0.5, '#ffc93d');
+  grad.addColorStop(1, '#ff5a3c');
+  ctx.fillStyle = grad;
+  ctx.fillText('EMBER CLASH', 640, 150);
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillStyle = '#ffe9b0';
+  ctx.fillText('余 烬 对 决', 640, 196);
+  ctx.font = '18px sans-serif';
+  ctx.fillStyle = '#c9b48a';
+  ctx.fillText('原创双人对战格斗 · 余烬山脊', 640, 224);
+  controlsText(ctx);
+  const hover = mouse.x >= START_BUTTON.x && mouse.x <= START_BUTTON.x + START_BUTTON.w &&
+    mouse.y >= START_BUTTON.y && mouse.y <= START_BUTTON.y + START_BUTTON.h;
+  drawButton(ctx, START_BUTTON, '开始对战 ▶', hover);
+  ctx.restore();
+}
+
+export function drawMatchEnd(ctx, winner, a, b, mouse) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(16, 8, 12, 0.72)';
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 72px sans-serif';
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+  const title = winner.def.nameZh + ' 获胜';
+  ctx.strokeText(title, 640, 250);
+  ctx.fillStyle = winner.def.id === 'kira' ? '#ff8a3d' : '#9fd8e8';
+  ctx.fillText(title, 640, 250);
+  ctx.font = '30px sans-serif';
+  ctx.fillStyle = '#ffe9b0';
+  ctx.fillText(winner.def.name + ' WINS THE MATCH', 640, 300);
+  ctx.font = '24px sans-serif';
+  ctx.fillStyle = '#e8d8b0';
+  ctx.fillText(`回合比分 ${a.wins} : ${b.wins}　·　${a.def.nameZh} ${a.wins} 胜 — ${b.def.nameZh} ${b.wins} 胜`, 640, 350);
+  const hover = mouse.x >= REMATCH_BUTTON.x && mouse.x <= REMATCH_BUTTON.x + REMATCH_BUTTON.w &&
+    mouse.y >= REMATCH_BUTTON.y && mouse.y <= REMATCH_BUTTON.y + REMATCH_BUTTON.h;
+  drawButton(ctx, REMATCH_BUTTON, '再打一场 (R)', hover);
+  const hover2 = mouse.x >= TITLE_BUTTON.x && mouse.x <= TITLE_BUTTON.x + TITLE_BUTTON.w &&
+    mouse.y >= TITLE_BUTTON.y && mouse.y <= TITLE_BUTTON.y + TITLE_BUTTON.h;
+  drawButton(ctx, TITLE_BUTTON, '回标题 (Q)', hover2);
+  ctx.restore();
+}

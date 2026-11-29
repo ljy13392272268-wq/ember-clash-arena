@@ -1,0 +1,68 @@
+// shots.js — 截图摆拍：按地址参数 ?shot= 摆出四种定格场面并冻结，
+// 画好第一帧就标记页面就绪，方便截图脚本读取。
+//   ?shot=title    标题画面：两人对峙摆姿势
+//   ?shot=brawl    激战：近身交手，火花四溅，双方血量一半左右
+//   ?shot=special  绝招瞬间：绮罗突进斩命中，火花最大
+//   ?shot=finish   终结：一方倒地，另一方胜利姿势，胜者大字居中
+
+import { GROUND_Y } from './config.js';
+
+export const SHOT_SCENES = ['title', 'brawl', 'special', 'finish'];
+
+export function shotParam() {
+  const v = new URLSearchParams(window.location.search).get('shot');
+  return SHOT_SCENES.includes(v) ? v : null;
+}
+
+// 摆好场面：直接改游戏状态，不经过正常对打流程。
+// 返回摆好的 scene 名，供主循环冻结用。
+export function stageShot(game, scene) {
+  const { a, b, fx } = game;
+  if (scene === 'title') {
+    game.scene = 'title';
+    a.reset(270, 1); b.reset(1010, -1);
+    a.state = 'idle'; b.state = 'idle';
+    return 'title';
+  }
+  game.scene = 'fight';
+  game.round = 1;
+  if (scene === 'brawl') {
+    a.reset(560, 1); b.reset(680, -1);
+    a.hp = 52; b.hp = 58;
+    a.energy = 50; b.energy = 50;
+    a.state = 'attack'; a.stateT = 0.13; a.attackKind = 'light'; a.attackHasHit = true;
+    b.state = 'hit'; b.stateT = 0.05; b.hitstun = 0.3; b.flashT = 0.12;
+    fx.sparks(648, GROUND_Y - 110, '#ffb13d', 26);
+    fx.sparks(648, GROUND_Y - 80, '#ff8a3d', 14);
+    fx.floatText(648, GROUND_Y - 160, '6', '#ffffff');
+    game.secondsLeft = 37;
+  } else if (scene === 'special') {
+    a.reset(560, 1); b.reset(700, -1);
+    a.hp = 64; b.hp = 41;
+    a.energy = 0; b.energy = 50;
+    a.state = 'attack'; a.stateT = 0.22; a.attackKind = 'special'; a.attackHasHit = true;
+    b.state = 'hit'; b.stateT = 0.1; b.hitstun = 0.7; b.flashT = 0.12;
+    fx.sparks(668, GROUND_Y - 110, '#ffb13d', 55);
+    fx.sparks(668, GROUND_Y - 70, '#ff5a1f', 35);
+    fx.sparks(640, GROUND_Y - 130, '#ffd76a', 20);
+    fx.floatText(690, GROUND_Y - 170, '22', '#ffffff');
+    game.secondsLeft = 24;
+  } else if (scene === 'finish') {
+    a.reset(360, 1); b.reset(930, -1);
+    a.hp = 38; b.hp = 0;
+    a.energy = 50; b.energy = 20;
+    a.wins = 2; b.wins = 0;
+    a.state = 'win'; a.stateT = 0;
+    b.state = 'ko'; b.stateT = 0;
+    game.scene = 'matchEnd';
+    game.matchWinner = a;
+    game.secondsLeft = 0;
+  }
+  game.frozen = true;
+  return scene;
+}
+
+// 画好第一帧后调用：标记页面就绪，截图脚本据此拍照。
+export function markReady() {
+  document.documentElement.setAttribute('data-ready', 'ready');
+}
