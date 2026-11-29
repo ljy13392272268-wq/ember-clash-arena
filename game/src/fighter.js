@@ -165,7 +165,11 @@ export class Fighter {
           this.y = GROUND_Y;
           this.vy = 0;
           this.onGround = true;
-          this.state = 'idle'; this.stateT = 0; this.attackKind = null;
+          // 空中轻击落地不取消：贴地继续打完（接近落地按 F 也能打中）；
+          // 收招结束由顶部的 total 判定切回 idle。其它空中出招落地取消。
+          if (this.attackKind !== 'airLight') {
+            this.state = 'idle'; this.stateT = 0; this.attackKind = null;
+          }
         }
       }
       this._clampArena();

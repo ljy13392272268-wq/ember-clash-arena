@@ -312,8 +312,8 @@ function drawArms(ctx, f, c, shoulderY, slim, t) {
   }
 }
 
-// 血条、能量槽、倒计时、回合胜点
-export function drawHUD(ctx, a, b, secondsLeft, round) {
+// 血条、能量槽、倒计时、回合胜点；muted 时右上角显示静音图标
+export function drawHUD(ctx, a, b, secondsLeft, round, muted) {
   ctx.save();
   ctx.textAlign = 'left';
   // 绮罗血条（左）
@@ -349,6 +349,38 @@ export function drawHUD(ctx, a, b, secondsLeft, round) {
   // 回合胜点
   pips(ctx, 44, 122, a.wins, '#ffc93d');
   pips(ctx, 1236, 122, b.wins, '#9fd8e8');
+  // 静音指示：右上角小喇叭 + 斜杠 + MUTE 字，静音时才显示
+  if (muted) drawMuteIcon(ctx, 1196, 142);
+  ctx.restore();
+}
+
+// 静音图标：暗色底 chip，黄色小喇叭画斜杠，旁边 MUTE 字
+function drawMuteIcon(ctx, x, y) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.beginPath();
+  ctx.roundRect(x, y, 76, 30, 6);
+  ctx.fill();
+  // 喇叭：方块 + 朝右的锥形
+  ctx.fillStyle = '#ffc93d';
+  ctx.fillRect(x + 10, y + 12, 5, 7);
+  ctx.beginPath();
+  ctx.moveTo(x + 15, y + 10);
+  ctx.lineTo(x + 24, y + 5);
+  ctx.lineTo(x + 24, y + 25);
+  ctx.lineTo(x + 15, y + 20);
+  ctx.closePath(); ctx.fill();
+  // 斜杠
+  ctx.strokeStyle = '#ff5a3c';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x + 7, y + 4);
+  ctx.lineTo(x + 27, y + 26);
+  ctx.stroke();
+  ctx.fillStyle = '#ffc93d';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('MUTE', x + 32, y + 20);
   ctx.restore();
 }
 

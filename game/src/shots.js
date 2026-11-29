@@ -40,13 +40,16 @@ export function stageShot(game, scene) {
   } else if (scene === 'special') {
     // 奥林放冲击波、绮罗起跳躲：与封面左右反过来。
     // 奥林在右（x=830）朝左发波，刚过判定点（stateT 0.31 ≥ startup 0.30），
-    // 波已离手在向左推进；绮罗在左（x=430）腾空 116px，正从波的上方跃过。
+    // 波先推进 0.5 秒（620×0.5=310px），到绮罗身前约 30px 处（x≈460），
+    // 正从她身下经过——不再是奥林脚边的小火堆；绮罗在左（x=430）腾空 116px，
+    // 正从波的上方跃过。
     a.reset(430, 1); b.reset(830, -1);
     a.hp = 70; b.hp = 55;
     a.energy = 50; b.energy = 0; // 奥林刚放完绝招，能量耗尽
     a.state = 'jump'; a.stateT = 0.3; a.y = GROUND_Y - 116; a.vy = -220; a.onGround = false;
     b.state = 'attack'; b.stateT = 0.31; b.attackKind = 'special'; b.attackHasHit = true;
-    const w = new Wave(b.x - 60, -1, b.def);
+    const w = new Wave(b.x - 60, -1, b.def, b);
+    w.update(0.5);
     game.waves.push(w);
     fx.sparks(w.x - 20, GROUND_Y - 26, '#ffb13d', 22);
     fx.sparks(w.x - 44, GROUND_Y - 12, '#ff8a3d', 14);

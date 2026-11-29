@@ -5,9 +5,11 @@
 import { HITSTOP_KO, SHAKE_HEAVY, SHAKE_SPECIAL, SHAKE_KO, ENERGY_MAX, SPECIAL_COST } from './config.js';
 
 export class Wave {
-  constructor(x, dir, def) {
+  constructor(x, dir, def, owner = null) {
     this.x = x;
     this.dir = dir;
+    this.owner = owner; // 谁放的波：resolveWaves 跳过 owner，不再靠“先 update 再判”
+                        // 的 2.3px 余量防自伤
     this.speed = def.moves.special.waveSpeed;
     this.rangeLeft = def.moves.special.waveRange;
     this.damage = def.moves.special.damage;
@@ -31,17 +33,24 @@ export function facingOpponent(a, b) {
 }
 
 // 一次攻击命中：格挡只受 15% 擦伤且不防背后；否则全额伤害 + 击退 + 能量。
-// 垂直判定：攻击手部高度（肩高附近，约脚底上 90px）vs 受击躯干中心高度
+// 垂直判定：地面攻击用手部高度（肩高附近，约脚底上 90px）vs 受击躯干中心高度
 // （约脚底上 95px），两者差 ≤90px 才算打到——跳起 116px 的对手，
-// 地面平砍够不着；空中被击中时火花位置用 defender.y 算，跟着身体走。
+// 地面平砍够不着；空中轻击单独判，脚底或手部任一对上躯干中心就算打到，
+// 跳跃顶点也能打中站地对手，落地后继续的招贴地打完；空中被击中时火花位置用 defender.y 算，跟着身体走。
 export function resolveCombat(attacker, defender, fx) {
   if (!attacker.attackIsActive() || attacker.attackHasHit) return null;
   const move = attacker.def.moves[attacker.attackKind];
   const dist = Math.abs(defender.x - attacker.x);
   const reach = move.range + defender.halfW;
-  const handY = attacker.y - 90;
+  // 垂直判定：地面攻击用手部高度（脚底上 90px）vs 受击躯干中心（脚底上 95px），
+  // 两者差 ≤90px 才算打到——跳起 116px 的对手，地面平砍够不着。
+  // 空中轻击单独判：脚底高度或手部高度，任一对上躯干中心就算打到——
+  // 跳跃顶点用脚底（离地 177px 也能打中站地对手），落地后继续的招用手部
+  // （贴地打完，接近落地按 F 也能打中）；地面轻击的判定不动。
   const torsoY = defender.y - 95;
-  const verticalOk = Math.abs(handY - torsoY) <= 90;
+  const verticalOk = attacker.attackKind === 'airLight'
+    ? Math.abs(attacker.y - torsoY) <= 90 || Math.abs(attacker.y - 90 - torsoY) <= 90
+    : Math.abs(attacker.y - 90 - torsoY) <= 90;
   if (dist > reach || !facingOpponent(attacker, defender) || !verticalOk) return null;
   if (defender.state === 'ko') return null;
 
@@ -72,6 +81,7 @@ export function resolveCombat(attacker, defender, fx) {
 export function resolveWaves(waves, defender, fx) {
   for (const w of waves) {
     if (w.dead || w.hasHit) continue;
+    if (w.owner === defender) continue; // 自己的波不伤自己
     const overlap = Math.abs(defender.x - w.x) < defender.halfW + 26;
     const lowEnough = defender.y > 600; // 站在地上才会被波及
     if (overlap && lowEnough && defender.state !== 'ko') {

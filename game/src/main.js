@@ -94,6 +94,7 @@ Object.freeze(debugHandle);
 window.__emberClash = debugHandle;
 
 function startMatch() {
+  game.paused = false; // 暂停中按 R 重开也要清暂停（toTitle 已清，只有这条路径漏）
   game.a.wins = 0;
   game.b.wins = 0;
   game.round = 1;
@@ -129,7 +130,10 @@ function endRound(winner, reason) {
     winner.wins += 1;
     winner.winPose();
     const loser = winner === game.a ? game.b : game.a;
-    if (loser.state !== 'ko') loser.fallDown();
+    // KO 才让败者倒地；时间到败者只是站着喘息（不 fallDown），否则满血
+    // 被判负还要躺下，画面很刺眼。
+    if (reason === 'ko' && loser.state !== 'ko') loser.fallDown();
+    else if (reason === 'time') { loser.state = 'idle'; loser.stateT = 0; loser.vx = 0; }
     if (winner.wins >= ROUNDS_TO_WIN) game.sound.playWin();
   } else {
     // 平局：两人都站着，重打本回合
@@ -153,7 +157,11 @@ function toTitle() {
 // 全局键：回车开始、P 暂停、R 重开、Q 回标题、M 静音。
 game.input.onKeyDown = (code) => {
   game.sound.ensure();
-  if (code === 'KeyM') { game.sound.toggleMute(); return; }
+  if (code === 'KeyM') {
+    const muted = game.sound.toggleMute();
+    game.floats.add(640, 130, muted ? '静音 MUTE ON' : '声音 MUTE OFF', '#ffd76a');
+    return;
+  }
   if (code === 'Enter') {
     if (game.scene === 'title') startMatch();
     else if (game.scene === 'matchEnd') startMatch();
@@ -230,7 +238,11 @@ function updateFight(dt) {
   game.secondsLeft -= dt;
   if (game.secondsLeft <= 0) {
     game.secondsLeft = 0;
-    const winner = game.a.hp === game.b.hp ? null : (game.a.hp > game.b.hp ? game.a : game.b);
+    // 按剩余血量比例判胜：双方 maxHp 不同（绮罗 100、奥林 120），
+    // 用绝对 HP 比，满血绮罗也会输；整数交叉相乘比大小，比例相等判平局重打。
+    const lhs = game.a.hp * game.b.maxHp;
+    const rhs = game.b.hp * game.a.maxHp;
+    const winner = lhs === rhs ? null : (lhs > rhs ? game.a : game.b);
     endRound(winner, 'time');
     return;
   }
@@ -274,7 +286,7 @@ function updateFight(dt) {
     if (f.def.id === 'olin' && f.state === 'attack' && f.attackKind === 'special' && !f.waveSpawned) {
       if (f.stateT >= f.def.moves.special.startup) {
         f.waveSpawned = true;
-        const w = new Wave(f.x + f.facing * 60, f.facing, f.def);
+        const w = new Wave(f.x + f.facing * 60, f.facing, f.def, f);
         f.wave = w;
         game.waves.push(w);
       }
@@ -352,7 +364,7 @@ function render() {
     drawWaves(ctx, game.waves, game.time);
     game.particles.draw(ctx);
     game.floats.draw(ctx);
-    drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round);
+    drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round, game.sound.muted);
     if (game.scene === 'intro') {
       drawCenterBanner(ctx, 'ROUND ' + game.round, game.introT > INTRO_TIME * 0.55 ? 'FIGHT!' : 'READY');
     } else if (game.scene === 'roundEnd') {
