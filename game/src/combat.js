@@ -60,7 +60,13 @@ export function resolveCombat(attacker, defender, fx) {
   attacker.energy = Math.min(ENERGY_MAX, attacker.energy + move.energy);
 
   const hx = defender.x - attacker.facing * defender.halfW * 0.4;
-  const hy = defender.y - 95;
+  // 命中反馈落点：空中轻击的接触点在武器尖端（攻击者脚底高度）与对手
+  // 身体边缘的交点，不再落躯干中心——顶点命中时脚底在对手头顶之上，
+  // 火花若还落胸口会和剑身差 140px。夹到对手身体范围内（头顶到脚底）。
+  let hy = defender.y - 95;
+  if (attacker.attackKind === 'airLight') {
+    hy = Math.max(defender.y - 150, Math.min(attacker.y, defender.y - 10));
+  }
   if (blocked) {
     fx.sparks(hx, hy, '#7fd4ff', 10);
     fx.floatText(hx, hy - 30, '格挡', '#9fdcff');

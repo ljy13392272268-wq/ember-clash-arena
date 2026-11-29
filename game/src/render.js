@@ -148,12 +148,22 @@ export function drawFighter(ctx, f, t) {
   // 腿
   const legSwing = f.state === 'walk' ? Math.sin(f.walkPhase) * 14 : f.state === 'dash' ? 18 : 4;
   const legLen = slim ? 58 : 56;
-  limb(ctx, 0, hipY, -12 - legSwing, 0, slim ? 9 : 12, c.dark);
-  limb(ctx, 0, hipY, 12 + legSwing, 0, slim ? 9 : 12, c.dark);
-  // 靴
-  ctx.fillStyle = c.dark;
-  ctx.fillRect(-16 - legSwing, -8, 14, 8);
-  ctx.fillRect(8 + legSwing, -8, 14, 8);
+  if (f.state === 'attack' && f.attackKind === 'airLight') {
+    // 飞踢：前腿向下蹬出，脚尖到脚底附近；后腿收起。判定走脚底，
+    // 腿也要落到脚底高度，否则画面和判定用的不是同一条肢体。
+    limb(ctx, 0, hipY, -dir * 10, 0, slim ? 9 : 12, c.dark);
+    limb(ctx, 0, hipY, dir * 30, -4, slim ? 9 : 12, c.dark);
+    ctx.fillStyle = c.dark;
+    ctx.fillRect(-18, -8, 14, 8);
+    ctx.fillRect(dir * 24, -10, 14, 8);
+  } else {
+    limb(ctx, 0, hipY, -12 - legSwing, 0, slim ? 9 : 12, c.dark);
+    limb(ctx, 0, hipY, 12 + legSwing, 0, slim ? 9 : 12, c.dark);
+    // 靴
+    ctx.fillStyle = c.dark;
+    ctx.fillRect(-16 - legSwing, -8, 14, 8);
+    ctx.fillRect(8 + legSwing, -8, 14, 8);
+  }
 
   // 躯干
   ctx.fillStyle = flash ? '#ffffff' : c.main;
@@ -268,10 +278,22 @@ function drawArms(ctx, f, c, shoulderY, slim, t) {
     back = { x: dir * 20, y: shoulderY + 30 };
   } else if (st === 'attack' && move) {
     const phase = atkT < move.startup ? atkT / move.startup : 1;
-    const reach = (kind === 'light' ? 46 : kind === 'heavy' ? 62 : 58) * (0.4 + 0.6 * phase);
-    front = { x: dir * (18 + reach), y: shoulderY + (kind === 'heavy' ? 6 : 18) };
-    back = { x: dir * 8, y: shoulderY + 34 };
-    if (slim) weapon = { x1: dir * 14, y1: shoulderY + 16, x2: front.x + dir * 34, y2: front.y - 6 };
+    if (kind === 'airLight') {
+      // 向下劈砍：前臂从举起（前摇）劈到脚底附近（命中），剑尖/拳头落在
+      // 攻击者脚底高度——判定走脚底分支，画面也要用同一条肢体。
+      // 命中时拳在脚底上 14px；剑从拳尖再向下伸 30px，剑尖正好落在脚底高度。
+      front = {
+        x: dir * (20 + 24 * phase),
+        y: (shoulderY - 10) * (1 - phase) + (-14) * phase,
+      };
+      back = { x: dir * 8, y: shoulderY + 34 };
+      if (slim) weapon = { x1: front.x, y1: front.y, x2: front.x + dir * 30, y2: front.y + 12 };
+    } else {
+      const reach = (kind === 'light' ? 46 : kind === 'heavy' ? 62 : 58) * (0.4 + 0.6 * phase);
+      front = { x: dir * (18 + reach), y: shoulderY + (kind === 'heavy' ? 6 : 18) };
+      back = { x: dir * 8, y: shoulderY + 34 };
+      if (slim) weapon = { x1: dir * 14, y1: shoulderY + 16, x2: front.x + dir * 34, y2: front.y - 6 };
+    }
   } else if (st === 'win') {
     front = { x: dir * 10, y: shoulderY - 52 };
     back = { x: -dir * 18, y: shoulderY + 20 };

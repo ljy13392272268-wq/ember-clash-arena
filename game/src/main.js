@@ -128,6 +128,11 @@ function endRound(winner, reason) {
   game.roundEndT = 0;
   if (winner) {
     winner.wins += 1;
+    if (reason === 'time') {
+      // 时间到结算：先让双方落地，再摆胜负姿势。roundEnd 期间物理不跑，
+      // 滞空者不落地会一直悬在空中（KO 分支不动，倒地绘制本来就贴地）。
+      for (const f of [game.a, game.b]) { f.y = GROUND_Y; f.vy = 0; f.onGround = true; }
+    }
     winner.winPose();
     const loser = winner === game.a ? game.b : game.a;
     // KO 才让败者倒地；时间到败者只是站着喘息（不 fallDown），否则满血
@@ -136,7 +141,8 @@ function endRound(winner, reason) {
     else if (reason === 'time') { loser.state = 'idle'; loser.stateT = 0; loser.vx = 0; }
     if (winner.wins >= ROUNDS_TO_WIN) game.sound.playWin();
   } else {
-    // 平局：两人都站着，重打本回合
+    // 平局：先让双方落地，再站着重打本回合
+    for (const f of [game.a, game.b]) { f.y = GROUND_Y; f.vy = 0; f.onGround = true; }
     game.a.state = 'idle'; game.b.state = 'idle';
   }
 }
