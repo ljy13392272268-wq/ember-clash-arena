@@ -3,7 +3,7 @@
 // 用法：MAKEFUN_OUTPUT_DIR=out node main.ts（不设则写 /output）。
 // 两次运行必须写出字节完全相同的输出：复制按固定顺序进行，dossier 由库写出。
 
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -31,8 +31,16 @@ if (!existsSync(gameDir) || !statSync(gameDir).isDirectory()) fail('仓库里没
 if (!existsSync(shotsDir) || !statSync(shotsDir).isDirectory()) fail('仓库里没有 screenshots/ 目录');
 if (!existsSync(join(gameDir, 'index.html'))) fail('game/ 里没有 index.html');
 
-rmSync(outDir, { recursive: true, force: true });
-mkdirSync(outDir, { recursive: true });
+// 评分器里 outDir（/output）是 root 拥有的挂载点：程序不能删除、重建或 chmod
+// 它本身，rmSync(outDir) 会 EACCES 导致 exit 1。它一开始就是空的，所谓“清空”
+// 只能删里面的条目；目录本身只在不存在时才创建。
+if (!existsSync(outDir)) {
+  mkdirSync(outDir, { recursive: true });
+} else {
+  for (const entry of readdirSync(outDir)) {
+    rmSync(join(outDir, entry), { recursive: true, force: true });
+  }
+}
 cpSync(gameDir, join(outDir, 'game'), { recursive: true });
 cpSync(shotsDir, join(outDir, 'screenshots'), { recursive: true });
 
