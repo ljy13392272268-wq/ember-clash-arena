@@ -31,12 +31,17 @@ export function facingOpponent(a, b) {
 }
 
 // 一次攻击命中：格挡只受 15% 擦伤且不防背后；否则全额伤害 + 击退 + 能量。
-export function resolveCombat(attacker, defender, fx, waves) {
+// 垂直判定：攻击手部高度（肩高附近，约脚底上 90px）vs 受击躯干中心高度
+// （约脚底上 95px），两者差 ≤90px 才算打到——跳起 116px 的对手，
+// 地面平砍够不着；空中被击中时火花位置用 defender.y 算，跟着身体走。
+export function resolveCombat(attacker, defender, fx) {
   if (!attacker.attackIsActive() || attacker.attackHasHit) return null;
   const move = attacker.def.moves[attacker.attackKind];
   const dist = Math.abs(defender.x - attacker.x);
   const reach = move.range + defender.halfW;
-  const verticalOk = attacker.y > 560 || defender.y > 560 || Math.abs(attacker.y - defender.y) < 120;
+  const handY = attacker.y - 90;
+  const torsoY = defender.y - 95;
+  const verticalOk = Math.abs(handY - torsoY) <= 90;
   if (dist > reach || !facingOpponent(attacker, defender) || !verticalOk) return null;
   if (defender.state === 'ko') return null;
 
@@ -75,10 +80,18 @@ export function resolveWaves(waves, defender, fx) {
       const blocked = defender.blocking && defender.facing !== w.dir && defender.onGround;
       const fake = { damage: w.damage, hitstun: w.hitstun, knockback: w.knockback, blockstun: 0.34 };
       defender.takeHit(fake, w.dir, blocked);
-      fx.sparks(defender.x, 600, '#9fd8e8', 24);
-      fx.floatText(defender.x, 520, String(w.damage), '#ffffff');
-      fx.hitstop(w.hitstop);
-      fx.shake(SHAKE_SPECIAL);
+      if (blocked) {
+        // 格挡反馈：蓝色小火花 + “格挡”飘字，轻停顿，不震屏
+        fx.sparks(defender.x, 600, '#7fd4ff', 10);
+        fx.floatText(defender.x, 520, '格挡', '#9fdcff');
+        fx.hitstop(0.04);
+      } else {
+        // 命中反馈：橙红大火花 + 伤害数字 + 重停顿 + 震屏
+        fx.sparks(defender.x, 600, '#ff8a3d', 24);
+        fx.floatText(defender.x, 520, String(w.damage), '#ffffff');
+        fx.hitstop(w.hitstop);
+        fx.shake(SHAKE_SPECIAL);
+      }
       if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
     }
   }

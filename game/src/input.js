@@ -10,14 +10,16 @@ export const P2_KEYS = {
   light: 'KeyK', heavy: 'KeyL', special: 'Semicolon',
 };
 
-const BUFFER_WINDOW = 0.14; // 输入缓冲：提前 0.14 秒按出招键也不会丢
+// 输入缓冲：出招意图锁存——收招/硬直期按下的出招键不会过期丢掉，
+// 只保留最新一次，等可行动的第一帧再执行（tryBufferedAttacks 只在
+// 可行动状态才取，所以锁存期间不会误触发）。双点冲刺仍用时间窗。
 const DASH_WINDOW = 0.28;   // 双点同一方向判定为冲刺的时间窗
 
 export class Input {
   constructor() {
     this.down = new Set();
-    // 每名玩家一个出招缓冲队列：{ kind, time }
-    this.buffers = [ [], [] ];
+    // 每名玩家一个出招锁存槽：最新一次的出招意图（'light' | 'heavy' | 'special' | null）
+    this.buffers = [ null, null ];
     // 每名玩家最近一次方向键按下：{ dir, time }，用于双点冲刺
     this.lastTap = [ null, null ];
     this.dashQueued = [ null, null ]; // 'left' | 'right' | null
@@ -54,9 +56,10 @@ export class Input {
     if (p < 0) return;
     const keys = p === 0 ? P1_KEYS : P2_KEYS;
     const now = performance.now() / 1000;
-    if (code === keys.light) this.buffers[p].push({ kind: 'light', time: now });
-    else if (code === keys.heavy) this.buffers[p].push({ kind: 'heavy', time: now });
-    else if (code === keys.special) this.buffers[p].push({ kind: 'special', time: now });
+    // 出招键：锁存最新意图，覆盖旧的，不设过期时间
+    if (code === keys.light) this.buffers[p] = 'light';
+    else if (code === keys.heavy) this.buffers[p] = 'heavy';
+    else if (code === keys.special) this.buffers[p] = 'special';
     else if (code === keys.left || code === keys.right) {
       const dir = code === keys.left ? 'left' : 'right';
       const prev = this.lastTap[p];
@@ -69,12 +72,12 @@ export class Input {
     }
   }
 
-  // 取出该玩家缓冲里最老的一招（过期作废）
+  // 取出该玩家锁存的出招意图（没有则 null）；取一次就清空。
+  // 调用方只在可行动时取，所以这里不设过期时间。
   takeBufferedMove(p) {
-    const now = performance.now() / 1000;
-    const buf = this.buffers[p];
-    while (buf.length && now - buf[0].time > BUFFER_WINDOW) buf.shift();
-    return buf.length ? buf.shift().kind : null;
+    const kind = this.buffers[p];
+    this.buffers[p] = null;
+    return kind;
   }
 
   takeDash(p) {
@@ -95,7 +98,7 @@ export class Input {
   }
 
   clearBuffers() {
-    this.buffers = [ [], [] ];
+    this.buffers = [ null, null ];
     this.dashQueued = [ null, null ];
   }
 }

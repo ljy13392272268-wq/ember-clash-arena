@@ -32,6 +32,8 @@ export class Fighter {
     this.dashDir = 0;
     this.flashT = 0;
     this.walkPhase = 0;
+    this.waveSpawned = false; // 本次绝招是否已在判定点放出冲击波
+    this.wave = null;         // 本次绝招放出的冲击波（用于防近身二段伤害）
   }
 
   get halfW() { return this.def.halfW; }
@@ -43,6 +45,8 @@ export class Fighter {
     this.stateT = 0;
     this.attackKind = kind;
     this.attackHasHit = false;
+    this.waveSpawned = false;
+    this.wave = null;
     if (!this.onGround) this.state = 'attack'; // 空中轻击共用 attack 状态
   }
 
@@ -57,7 +61,6 @@ export class Fighter {
       this.hitstun = move.blockstun;
       this.vx = attackerFacing * move.knockback * 0.25;
       this.flashT = 0.08;
-      this.blockedLastHit = true;
       if (this.hp <= 0) this.fallDown();
       return;
     }
@@ -68,7 +71,6 @@ export class Fighter {
     this.hitstun = move.hitstun * armor;
     this.vx = attackerFacing * move.knockback;
     this.flashT = 0.12;
-    this.blockedLastHit = false;
     if (this.hp <= 0) this.fallDown();
   }
 

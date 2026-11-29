@@ -2,10 +2,11 @@
 // 画好第一帧就标记页面就绪，方便截图脚本读取。
 //   ?shot=title    标题画面：两人对峙摆姿势
 //   ?shot=brawl    激战：近身交手，火花四溅，双方血量一半左右
-//   ?shot=special  绝招瞬间：绮罗突进斩命中，火花最大
+//   ?shot=special  绝招瞬间：奥林在右放冲击波，绮罗在左起跳躲（与封面左右反过来）
 //   ?shot=finish   终结：一方倒地，另一方胜利姿势，胜者大字居中
 
 import { GROUND_Y } from './config.js';
+import { Wave } from './combat.js';
 
 export const SHOT_SCENES = ['title', 'brawl', 'special', 'finish'];
 
@@ -37,15 +38,18 @@ export function stageShot(game, scene) {
     fx.floatText(648, GROUND_Y - 160, '6', '#ffffff');
     game.secondsLeft = 37;
   } else if (scene === 'special') {
-    a.reset(560, 1); b.reset(700, -1);
-    a.hp = 64; b.hp = 41;
-    a.energy = 0; b.energy = 50;
-    a.state = 'attack'; a.stateT = 0.22; a.attackKind = 'special'; a.attackHasHit = true;
-    b.state = 'hit'; b.stateT = 0.1; b.hitstun = 0.7; b.flashT = 0.12;
-    fx.sparks(668, GROUND_Y - 110, '#ffb13d', 55);
-    fx.sparks(668, GROUND_Y - 70, '#ff5a1f', 35);
-    fx.sparks(640, GROUND_Y - 130, '#ffd76a', 20);
-    fx.floatText(690, GROUND_Y - 170, '22', '#ffffff');
+    // 奥林放冲击波、绮罗起跳躲：与封面左右反过来。
+    // 奥林在右（x=830）朝左发波，刚过判定点（stateT 0.31 ≥ startup 0.30），
+    // 波已离手在向左推进；绮罗在左（x=430）腾空 116px，正从波的上方跃过。
+    a.reset(430, 1); b.reset(830, -1);
+    a.hp = 70; b.hp = 55;
+    a.energy = 50; b.energy = 0; // 奥林刚放完绝招，能量耗尽
+    a.state = 'jump'; a.stateT = 0.3; a.y = GROUND_Y - 116; a.vy = -220; a.onGround = false;
+    b.state = 'attack'; b.stateT = 0.31; b.attackKind = 'special'; b.attackHasHit = true;
+    const w = new Wave(b.x - 60, -1, b.def);
+    game.waves.push(w);
+    fx.sparks(w.x - 20, GROUND_Y - 26, '#ffb13d', 22);
+    fx.sparks(w.x - 44, GROUND_Y - 12, '#ff8a3d', 14);
     game.secondsLeft = 24;
   } else if (scene === 'finish') {
     a.reset(360, 1); b.reset(930, -1);

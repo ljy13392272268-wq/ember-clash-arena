@@ -32,7 +32,7 @@ export const KIRA = {
     accent: '#ffc93d', cloth: '#ffd76a', skin: '#f2c79b', hair: '#ff5a1f',
   },
   moves: {
-    light:   { damage: 6,  range: 92,  startup: 0.09, active: 0.08, recovery: 0.14, hitstun: 0.30, blockstun: 0.16, knockback: 120, energy: 8,  hitstop: 0.055 },
+    light:   { damage: 6,  range: 100, startup: 0.09, active: 0.08, recovery: 0.14, hitstun: 0.30, blockstun: 0.16, knockback: 100, energy: 8,  hitstop: 0.055 },
     heavy:   { damage: 12, range: 118, startup: 0.22, active: 0.10, recovery: 0.30, hitstun: 0.48, blockstun: 0.24, knockback: 320, energy: 12, hitstop: 0.11 },
     special: { damage: 22, range: 150, startup: 0.16, active: 0.22, recovery: 0.42, hitstun: 0.70, blockstun: 0.30, knockback: 480, energy: 0,  hitstop: 0.16, lunge: 640 },
     airLight:{ damage: 6,  range: 88,  startup: 0.07, active: 0.14, recovery: 0.10, hitstun: 0.30, blockstun: 0.16, knockback: 110, energy: 8,  hitstop: 0.05 },
@@ -54,7 +54,7 @@ export const OLIN = {
     accent: '#9fb4c0', cloth: '#5d7d8c', skin: '#d9b48f', hair: '#3a4a52',
   },
   moves: {
-    light:   { damage: 8,  range: 96,  startup: 0.14, active: 0.09, recovery: 0.20, hitstun: 0.34, blockstun: 0.18, knockback: 150, energy: 8,  hitstop: 0.06 },
+    light:   { damage: 8,  range: 110, startup: 0.14, active: 0.09, recovery: 0.20, hitstun: 0.34, blockstun: 0.18, knockback: 110, energy: 8,  hitstop: 0.06 },
     heavy:   { damage: 16, range: 122, startup: 0.32, active: 0.11, recovery: 0.38, hitstun: 0.52, blockstun: 0.26, knockback: 380, energy: 12, hitstop: 0.12 },
     special: { damage: 28, range: 90,  startup: 0.30, active: 0.12, recovery: 0.55, hitstun: 0.80, blockstun: 0.34, knockback: 560, energy: 0,  hitstop: 0.18, waveSpeed: 620, waveRange: 560 },
     airLight:{ damage: 8,  range: 92,  startup: 0.09, active: 0.15, recovery: 0.12, hitstun: 0.34, blockstun: 0.18, knockback: 140, energy: 8,  hitstop: 0.06 },

@@ -12,7 +12,7 @@ import { Fighter } from './fighter.js';
 import { resolveCombat, resolveWaves, canUseSpecial, spendSpecial, Wave } from './combat.js';
 import { Embers, drawStage } from './stage.js';
 import {
-  Particles, FloatTexts, drawFighter, drawHUD, drawCenterBanner,
+  Particles, FloatTexts, drawFighter, drawWaves, drawHUD, drawCenterBanner,
   drawTitle, drawMatchEnd,
 } from './render.js';
 import { shotParam, stageShot, markReady } from './shots.js';
@@ -76,6 +76,11 @@ Object.defineProperties(debugHandle, {
   ready: { get: () => document.documentElement.getAttribute('data-ready') === 'ready' },
   frozen: { get: () => game.frozen },
   paused: { get: () => game.paused },
+  // 冲击波现状（调试/验证用）：位置、方向、是否已命中
+  waves: { get: () => game.waves.map((w) => ({ x: Math.round(w.x), dir: w.dir, dead: w.dead, hasHit: w.hasHit })) },
+  // 静音状态：M 键切换；masterGain 为 0 即真静音
+  muted: { get: () => game.sound.muted },
+  masterGain: { get: () => (game.sound.master ? game.sound.master.gain.value : null) },
 });
 debugHandle.snapshot = () => ({
   scene: debugHandle.scene, hp1: debugHandle.hp1, hp2: debugHandle.hp2,
@@ -209,9 +214,7 @@ function tryBufferedAttacks() {
       spendSpecial(f);
       f.startAttack('special');
       game.sound.playSpecial();
-      if (f.def.id === 'olin') {
-        game.waves.push(new Wave(f.x + f.facing * 60, f.facing, f.def));
-      }
+      // 冲击波不在按键这帧生成，改在出招判定点（见 updateFight）
       continue;
     }
     if (!f.onGround) {
@@ -259,11 +262,26 @@ function updateFight(dt) {
   }
 
   // 命中判定（双向）
-  const hitA = resolveCombat(game.a, game.b, fx, game.waves);
-  const hitB = resolveCombat(game.b, game.a, fx, game.waves);
+  const hitA = resolveCombat(game.a, game.b, fx);
+  const hitB = resolveCombat(game.b, game.a, fx);
   if (hitA && !hitA.blocked) { if (hitA.kind === 'light') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
   if (hitB && !hitB.blocked) { if (hitB.kind === 'light') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
   if ((hitA && hitA.blocked) || (hitB && hitB.blocked)) game.sound.playBlock();
+
+  // 冲击波在绝招 startup 结束的判定点生成（动画与飞行物同步）；
+  // 若近身拳脚已命中，同一招的波不再重复伤人（只留画面）。
+  for (const f of [game.a, game.b]) {
+    if (f.def.id === 'olin' && f.state === 'attack' && f.attackKind === 'special' && !f.waveSpawned) {
+      if (f.stateT >= f.def.moves.special.startup) {
+        f.waveSpawned = true;
+        const w = new Wave(f.x + f.facing * 60, f.facing, f.def);
+        f.wave = w;
+        game.waves.push(w);
+      }
+    }
+    if (f.wave && f.attackHasHit) { f.wave.hasHit = true; f.wave = null; }
+    if (f.state !== 'attack' || f.attackKind !== 'special') f.wave = null;
+  }
 
   // 冲击波
   for (const w of game.waves) w.update(dt);
@@ -322,8 +340,16 @@ function render() {
     drawFighter(ctx, game.b, game.time);
     drawTitle(ctx, game.a, game.b, game.time, game.input.mouse);
   } else {
+    // 每帧要画的动态对象清单（背景 → 角色 → 冲击波 → 粒子 → 飘字 → HUD/横幅）：
+    //   drawStage：天空、远山、石台、火把、余烬（stage.js Embers）
+    //   drawFighter ×2：两名格斗家（影子、受击闪白、KO 倒地）
+    //   drawWaves：奥林绝招的地面冲击波（combat.js Wave）
+    //   particles.draw：命中火花 / 格挡火花
+    //   floats.draw：伤害数字 / “格挡”飘字
+    //   drawHUD / drawCenterBanner / drawMatchEnd：血条、能量、倒计时、胜点、横幅
     drawFighter(ctx, game.a, game.time);
     drawFighter(ctx, game.b, game.time);
+    drawWaves(ctx, game.waves, game.time);
     game.particles.draw(ctx);
     game.floats.draw(ctx);
     drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round);
@@ -354,11 +380,22 @@ if (shot) {
 } else {
   toTitle();
   let last = performance.now();
+  let acc = 0;
+  const STEP = 1 / 60;
+  // 固定步长累加：每帧按 1/60 秒步进推进逻辑，低帧率下多步追赶，
+  // 游戏按真实时间跑，不再因 dt 上限变成慢动作；积压超过 5 步就丢弃。
   const loop = (now) => {
-    const dt = Math.min(1 / 30, (now - last) / 1000);
+    const frame = Math.min(0.1, (now - last) / 1000);
     last = now;
     handleClicks();
-    if (!game.paused) update(dt);
+    if (!game.paused) {
+      acc += frame;
+      let n = 0;
+      while (acc >= STEP && n < 5) { update(STEP); acc -= STEP; n++; }
+      if (n === 5) acc = 0;
+    } else {
+      acc = 0;
+    }
     render();
     requestAnimationFrame(loop);
   };

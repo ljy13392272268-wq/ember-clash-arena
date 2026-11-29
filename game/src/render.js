@@ -61,6 +61,53 @@ function limb(ctx, x1, y1, x2, y2, w, color) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
 }
 
+// 画奥林绝招的地面冲击波：贴地推进的余烬气浪。
+// 尖端朝 dir 指明方向，身后拖着焦痕和余烬；射程将尽时渐隐。
+// w: { x, dir, rangeLeft }，y 固定贴地（GROUND_Y），跳起来能躲。
+export function drawWaves(ctx, waves, t) {
+  for (const w of waves) {
+    const fade = Math.min(1, w.rangeLeft / 150);
+    const flick = 0.85 + 0.15 * Math.sin(t * 18 + w.x * 0.05);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    // 地面焦痕：波身后拖出的暗色拖尾
+    ctx.fillStyle = 'rgba(20, 8, 4, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(w.x - w.dir * 55, GROUND_Y + 4, 62, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 拖尾余烬：越靠后越小越暗
+    for (let i = 0; i < 6; i++) {
+      const bx = w.x - w.dir * (26 + i * 15);
+      const by = GROUND_Y - 10 - i * 5 - Math.sin(t * 9 + i * 2) * 3;
+      ctx.globalAlpha = fade * (0.75 - i * 0.1);
+      ctx.fillStyle = i % 2 ? '#ff8a3d' : '#ffd76a';
+      ctx.beginPath(); ctx.arc(bx, by, 5.5 - i * 0.6, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = fade * flick;
+    // 主焰：尖端朝前的泪滴形气浪，高约 58px
+    const tipX = w.x + w.dir * 36;
+    const baseX = w.x - w.dir * 14;
+    const grad = ctx.createLinearGradient(0, GROUND_Y - 58, 0, GROUND_Y);
+    grad.addColorStop(0, '#ffd76a');
+    grad.addColorStop(0.55, '#ff8a3d');
+    grad.addColorStop(1, '#e8442e');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(tipX, GROUND_Y - 26);
+    ctx.quadraticCurveTo(w.x + w.dir * 10, GROUND_Y - 58, baseX, GROUND_Y - 40);
+    ctx.quadraticCurveTo(baseX - w.dir * 6, GROUND_Y - 8, baseX, GROUND_Y);
+    ctx.lineTo(tipX, GROUND_Y - 6);
+    ctx.closePath(); ctx.fill();
+    // 亮核：尖端一团亮黄火球
+    ctx.fillStyle = '#fff3c4';
+    ctx.beginPath(); ctx.arc(w.x + w.dir * 22, GROUND_Y - 18, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255, 180, 80, 0.35)';
+    ctx.beginPath(); ctx.arc(w.x + w.dir * 22, GROUND_Y - 18, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
 // 画一名格斗家：按 state 摆姿势。x 是脚底中心，y 是脚底高度。
 export function drawFighter(ctx, f, t) {
   const c = f.def.colors;
@@ -172,17 +219,25 @@ export function drawFighter(ctx, f, t) {
 }
 
 function drawBodyLying(ctx, f, c) {
-  // 横躺：头朝 facing 的反方向
+  // 横躺：头朝 facing 的反方向；身子微倾斜，手脚折线弯曲，不再像一块木板
   const dir = f.facing;
+  ctx.save();
+  ctx.rotate(-dir * 0.12); // 躯干与手脚反向微倾，横躺不再是一条直线
   ctx.fillStyle = c.main;
   ctx.fillRect(-58, -16, 96, 26);
+  ctx.restore();
   ctx.fillStyle = c.skin;
   ctx.beginPath(); ctx.arc(-66, -4, 14, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = c.hair;
   ctx.beginPath(); ctx.arc(-68, -10, 13, Math.PI * 0.8, Math.PI * 2.1); ctx.fill();
-  ctx.fillStyle = c.dark;
-  ctx.fillRect(28, -14, 26, 10);
-  ctx.fillRect(30, 2, 24, 9);
+  // 腿：一条屈膝（折线），一条伸直
+  limb(ctx, 30, -6, 52, -14, 10, c.dark);
+  limb(ctx, 52, -14, 64, -4, 9, c.dark);
+  limb(ctx, 32, 6, 56, 10, 10, c.dark);
+  // 臂：一条甩向头顶（折线），一条搭在胸前
+  limb(ctx, -28, -12, -46, -26, 8, c.main);
+  limb(ctx, -46, -26, -60, -18, 7, c.main);
+  limb(ctx, -26, -2, -6, 2, 8, c.dark);
   ctx.strokeStyle = c.accent;
   ctx.lineWidth = 4;
   ctx.beginPath(); ctx.moveTo(-20, -20); ctx.lineTo(30, -20); ctx.stroke();
@@ -265,13 +320,15 @@ export function drawHUD(ctx, a, b, secondsLeft, round) {
   bar(ctx, 40, 26, 480, 26, a.hp / a.maxHp, '#ff5a3c', '#7a1508', false);
   // 奥林血条（右）
   bar(ctx, 760, 26, 480, 26, b.hp / b.maxHp, '#7fa8bc', '#1d303c', true);
-  // 名字
+  // 名字 + P1/P2 角标
   ctx.font = 'bold 20px sans-serif';
+  playerTag(ctx, 44, 58, 'P1', '#ffc93d');
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText('绮罗 KIRA', 44, 78);
+  ctx.fillText('绮罗 KIRA', 88, 78);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#a8c8d8';
-  ctx.fillText('奥林 OLIN', 1236, 78);
+  ctx.fillText('奥林 OLIN', 1192, 78);
+  playerTag(ctx, 1200, 58, 'P2', '#9fd8e8');
   // 倒计时
   ctx.textAlign = 'center';
   ctx.fillStyle = '#1d1420';
@@ -280,30 +337,46 @@ export function drawHUD(ctx, a, b, secondsLeft, round) {
   ctx.fillStyle = secondsLeft <= 10 ? '#ff5a3c' : '#ffe9b0';
   ctx.font = 'bold 30px sans-serif';
   ctx.fillText(String(Math.max(0, Math.ceil(secondsLeft))), 640, 55);
-  // 能量槽
+  // 能量槽 + 标签（标签放条的旁边，不再压在条下方老远）
   energyBar(ctx, 40, 88, 300, 10, a.energy / 100, '#ffc93d');
   energyBar(ctx, 940, 88, 300, 10, b.energy / 100, '#9fd8e8');
   ctx.font = '12px sans-serif';
   ctx.fillStyle = '#e8d8b0';
   ctx.textAlign = 'left';
-  ctx.fillText('能量 ENERGY', 44, 112);
+  ctx.fillText('能量 ENERGY', 348, 98);
   ctx.textAlign = 'right';
-  ctx.fillText('能量 ENERGY', 1236, 112);
+  ctx.fillText('能量 ENERGY', 932, 98);
   // 回合胜点
   pips(ctx, 44, 122, a.wins, '#ffc93d');
   pips(ctx, 1236, 122, b.wins, '#9fd8e8');
   ctx.restore();
 }
 
+// P1/P2 角标：名字左/右的小色块
+function playerTag(ctx, x, y, label, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(x, y, 36, 22, 5);
+  ctx.fill();
+  ctx.fillStyle = '#1d1420';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x + 18, y + 16);
+  ctx.restore();
+}
+
 function bar(ctx, x, y, w, h, frac, color, dark, flip) {
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
-  ctx.fillStyle = dark;
+  // 空血底色：中性暗灰，不再是一块深色“断截”
+  ctx.fillStyle = '#37312c';
   ctx.fillRect(x, y, w, h);
   const fw = Math.max(0, w * Math.min(1, frac));
+  // 渐变终点是主色深色，满血也不发白
   const grad = ctx.createLinearGradient(x, y, x + w, y);
   grad.addColorStop(0, color);
-  grad.addColorStop(1, '#ffffff');
+  grad.addColorStop(1, dark);
   ctx.fillStyle = grad;
   if (flip) ctx.fillRect(x + w - fw, y, fw, h);
   else ctx.fillRect(x, y, fw, h);
@@ -343,6 +416,7 @@ export function drawCenterBanner(ctx, title, sub) {
   ctx.fillRect(0, 300, CANVAS_W, 130);
   ctx.font = 'bold 64px sans-serif';
   ctx.lineWidth = 8;
+  ctx.lineJoin = 'round'; // 圆角连接，锐角处不拉出尖刺
   ctx.strokeStyle = 'rgba(0,0,0,0.8)';
   ctx.strokeText(title, 640, 360);
   ctx.fillStyle = '#ffe9b0';
@@ -388,9 +462,10 @@ function controlsText(ctx) {
 export function drawTitle(ctx, a, b, t, mouse) {
   ctx.save();
   ctx.textAlign = 'center';
-  // 标题
+  // 标题（描边用圆角连接，M 的尖顶不再拉出黑刺）
   ctx.font = 'bold 92px sans-serif';
   ctx.lineWidth = 10;
+  ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(20,8,4,0.85)';
   ctx.strokeText('EMBER CLASH', 640, 150);
   const grad = ctx.createLinearGradient(420, 80, 860, 160);
@@ -419,6 +494,7 @@ export function drawMatchEnd(ctx, winner, a, b, mouse) {
   ctx.textAlign = 'center';
   ctx.font = 'bold 72px sans-serif';
   ctx.lineWidth = 9;
+  ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(0,0,0,0.85)';
   const title = winner.def.nameZh + ' 获胜';
   ctx.strokeText(title, 640, 250);
