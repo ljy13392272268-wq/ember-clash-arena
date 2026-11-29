@@ -70,10 +70,10 @@ export function drawWaves(ctx, waves, t) {
     const flick = 0.85 + 0.15 * Math.sin(t * 18 + w.x * 0.05);
     ctx.save();
     ctx.globalAlpha = fade;
-    // 地面焦痕：波身后拖出的暗色拖尾
+    // 地面焦痕：波身下拖出的暗色拖尾（焰身前伸后，焦痕移到焰身下方）
     ctx.fillStyle = 'rgba(20, 8, 4, 0.55)';
     ctx.beginPath();
-    ctx.ellipse(w.x - w.dir * 55, GROUND_Y + 4, 62, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(w.x + w.dir * 25, GROUND_Y + 4, 70, 7, 0, 0, Math.PI * 2);
     ctx.fill();
     // 拖尾余烬：越靠后越小越暗
     for (let i = 0; i < 6; i++) {
@@ -84,25 +84,36 @@ export function drawWaves(ctx, waves, t) {
       ctx.beginPath(); ctx.arc(bx, by, 5.5 - i * 0.6, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = fade * flick;
-    // 主焰：尖端朝前的泪滴形气浪，高约 58px
-    const tipX = w.x + w.dir * 36;
+    // 主焰：第 4 轮 P2-3——原来 58px 高、尖端只前伸 36px 的泪滴在图里像
+    // 地上的火堆。改成贴地前冲的气浪：尖端前伸 80px、高度压到约 40px，
+    // 再加 3 条向前的速度线，读出“拳→波”的冲势。
+    const tipX = w.x + w.dir * 80;
     const baseX = w.x - w.dir * 14;
-    const grad = ctx.createLinearGradient(0, GROUND_Y - 58, 0, GROUND_Y);
+    const grad = ctx.createLinearGradient(0, GROUND_Y - 40, 0, GROUND_Y);
     grad.addColorStop(0, '#ffd76a');
     grad.addColorStop(0.55, '#ff8a3d');
     grad.addColorStop(1, '#e8442e');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(tipX, GROUND_Y - 26);
-    ctx.quadraticCurveTo(w.x + w.dir * 10, GROUND_Y - 58, baseX, GROUND_Y - 40);
-    ctx.quadraticCurveTo(baseX - w.dir * 6, GROUND_Y - 8, baseX, GROUND_Y);
-    ctx.lineTo(tipX, GROUND_Y - 6);
+    ctx.moveTo(tipX, GROUND_Y - 18);
+    ctx.quadraticCurveTo(w.x + w.dir * 30, GROUND_Y - 40, baseX, GROUND_Y - 28);
+    ctx.quadraticCurveTo(baseX - w.dir * 6, GROUND_Y - 6, baseX, GROUND_Y);
+    ctx.lineTo(tipX, GROUND_Y - 4);
     ctx.closePath(); ctx.fill();
-    // 亮核：尖端一团亮黄火球
+    // 亮核：移到焰身前部
     ctx.fillStyle = '#fff3c4';
-    ctx.beginPath(); ctx.arc(w.x + w.dir * 22, GROUND_Y - 18, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(w.x + w.dir * 45, GROUND_Y - 14, 8, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(255, 180, 80, 0.35)';
-    ctx.beginPath(); ctx.arc(w.x + w.dir * 22, GROUND_Y - 18, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(w.x + w.dir * 45, GROUND_Y - 14, 14, 0, Math.PI * 2); ctx.fill();
+    // 速度线：尖端前方 3 条拖影
+    ctx.strokeStyle = 'rgba(255, 215, 106, 0.8)';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 3; i++) {
+      const ly = GROUND_Y - 10 - i * 9;
+      const lx0 = tipX + w.dir * (6 + i * 8);
+      const lx1 = tipX + w.dir * (30 + i * 10);
+      ctx.beginPath(); ctx.moveTo(lx0, ly); ctx.lineTo(lx1, ly); ctx.stroke();
+    }
     ctx.restore();
   }
   ctx.globalAlpha = 1;
@@ -282,9 +293,15 @@ function drawArms(ctx, f, c, shoulderY, slim, t) {
       // 向下劈砍：前臂从举起（前摇）劈到脚底附近（命中），剑尖/拳头落在
       // 攻击者脚底高度——判定走脚底分支，画面也要用同一条肢体。
       // 命中时拳在脚底上 14px；剑从拳尖再向下伸 30px，剑尖正好落在脚底高度。
+      // 第 4 轮 P2-1：顶点命中时脚底在对手头顶之上约 24px，剑尖会比火花
+      // 高 16–25px。离地时把拳/剑往下放，放到对手头顶高度为止（最多
+      // 24px）；接近地面时不下放，避免剑插进地里；落地后保持收势。
+      // 再扣 5px：攻击前倾 lean=0.10rad 会把剑尖再往下带约 5px，不扣会
+      // 从“高 16px”变成“低 9px”（实测剑尖 497 vs 火花 488）。
+      const drop = f.onGround ? 0 : Math.max(0, Math.min(24, (GROUND_Y - 150) - f.y - 5));
       front = {
         x: dir * (20 + 24 * phase),
-        y: (shoulderY - 10) * (1 - phase) + (-14) * phase,
+        y: (shoulderY - 10) * (1 - phase) + (-14 + drop) * phase,
       };
       back = { x: dir * 8, y: shoulderY + 34 };
       if (slim) weapon = { x1: front.x, y1: front.y, x2: front.x + dir * 30, y2: front.y + 12 };

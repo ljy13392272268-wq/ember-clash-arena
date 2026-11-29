@@ -2,7 +2,7 @@
 // 计时、胜负判定、命中停顿、屏幕震动都在这里；调试手柄也挂在这里。
 
 import {
-  CANVAS_W, CANVAS_H, GROUND_Y, ROUND_TIME, ROUNDS_TO_WIN,
+  CANVAS_W, CANVAS_H, GROUND_Y, GRAVITY, ROUND_TIME, ROUNDS_TO_WIN,
   INTRO_TIME, ROUND_END_TIME, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON,
   KIRA, OLIN,
 } from './config.js';
@@ -126,13 +126,15 @@ function endRound(winner, reason) {
   game.roundEndReason = reason;
   game.scene = 'roundEnd';
   game.roundEndT = 0;
+  // 第 4 轮 P1-1 / P2-2：结算不再 1 帧瞬移落地。滞空者给一个向下的初速，
+  // 在 roundEnd 里受重力自然下落、落地再 snap（见 update 的 roundEnd 分支）。
+  // 这样 KO 胜者不会悬空打完 K.O. 和胜利画面，时间到也不会“啪”一下跳变；
+  // 2.6 秒的结算时长足够任何滞空者落地（最慢约 0.3 秒）。
+  for (const f of [game.a, game.b]) {
+    if (f.y < GROUND_Y) f.vy = Math.max(f.vy, 600);
+  }
   if (winner) {
     winner.wins += 1;
-    if (reason === 'time') {
-      // 时间到结算：先让双方落地，再摆胜负姿势。roundEnd 期间物理不跑，
-      // 滞空者不落地会一直悬在空中（KO 分支不动，倒地绘制本来就贴地）。
-      for (const f of [game.a, game.b]) { f.y = GROUND_Y; f.vy = 0; f.onGround = true; }
-    }
     winner.winPose();
     const loser = winner === game.a ? game.b : game.a;
     // KO 才让败者倒地；时间到败者只是站着喘息（不 fallDown），否则满血
@@ -141,8 +143,7 @@ function endRound(winner, reason) {
     else if (reason === 'time') { loser.state = 'idle'; loser.stateT = 0; loser.vx = 0; }
     if (winner.wins >= ROUNDS_TO_WIN) game.sound.playWin();
   } else {
-    // 平局：先让双方落地，再站着重打本回合
-    for (const f of [game.a, game.b]) { f.y = GROUND_Y; f.vy = 0; f.onGround = true; }
+    // 平局：双方站着重打本回合（滞空者同样在 roundEnd 里下落着陆）
     game.a.state = 'idle'; game.b.state = 'idle';
   }
 }
@@ -329,6 +330,15 @@ function update(dt) {
     }
   } else if (game.scene === 'roundEnd') {
     game.roundEndT += dt;
+    // 结算下落过渡：fighter.update 在 canAct=false 时不跑重力（win/ko 状态
+    // 也直接 return），滞空者在这里单独下落，落地 snap。
+    for (const f of [game.a, game.b]) {
+      if (f.y < GROUND_Y) {
+        f.vy += GRAVITY * dt;
+        f.y += f.vy * dt;
+        if (f.y >= GROUND_Y) { f.y = GROUND_Y; f.vy = 0; f.onGround = true; }
+      }
+    }
     game.a.update(dt, { move: 0, jump: false, block: false, dashDir: 0 }, false);
     game.b.update(dt, { move: 0, jump: false, block: false, dashDir: 0 }, false);
     if (game.roundEndT >= ROUND_END_TIME) {

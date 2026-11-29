@@ -32,7 +32,11 @@ export function stageShot(game, scene) {
     a.hp = 52; b.hp = 58;
     a.energy = 50; b.energy = 50;
     a.state = 'attack'; a.stateT = 0.13; a.attackKind = 'light'; a.attackHasHit = true;
-    b.state = 'hit'; b.stateT = 0.05; b.hitstun = 0.3; b.flashT = 0.12;
+    // 第 4 轮 P2-4：封面奥林全身白闪。注意闪光是二值的（flashT > 0 即全身
+    // 纯白，没有“退到 26%”的中间态），而摆拍只画一帧、不跑 update，任何
+    // flashT > 0 都会整张定格在全白——所以摆拍直接关掉闪光，受击仍靠
+    // 火花 + 伤害数字 + 受击姿势表达。
+    b.state = 'hit'; b.stateT = 0.05; b.hitstun = 0.3; b.flashT = 0;
     fx.sparks(648, GROUND_Y - 110, '#ffb13d', 26);
     fx.sparks(648, GROUND_Y - 80, '#ff8a3d', 14);
     fx.floatText(648, GROUND_Y - 160, '6', '#ffffff');
@@ -40,16 +44,16 @@ export function stageShot(game, scene) {
   } else if (scene === 'special') {
     // 奥林放冲击波、绮罗起跳躲：与封面左右反过来。
     // 奥林在右（x=830）朝左发波，刚过判定点（stateT 0.31 ≥ startup 0.30），
-    // 波先推进 0.5 秒（620×0.5=310px），到绮罗身前约 30px 处（x≈460），
-    // 正从她身下经过——不再是奥林脚边的小火堆；绮罗在左（x=430）腾空 116px，
+    // 第 4 轮 P2-3：波先推进 0.2 秒（620×0.2=124px）到 x≈646，正在奥林
+    // 拳前约 100px 处，“拳→波”读得出来；绮罗在左（x=620）腾空 116px，
     // 正从波的上方跃过。
-    a.reset(430, 1); b.reset(830, -1);
+    a.reset(620, 1); b.reset(830, -1);
     a.hp = 70; b.hp = 55;
     a.energy = 50; b.energy = 0; // 奥林刚放完绝招，能量耗尽
     a.state = 'jump'; a.stateT = 0.3; a.y = GROUND_Y - 116; a.vy = -220; a.onGround = false;
     b.state = 'attack'; b.stateT = 0.31; b.attackKind = 'special'; b.attackHasHit = true;
     const w = new Wave(b.x - 60, -1, b.def, b);
-    w.update(0.5);
+    w.update(0.2);
     game.waves.push(w);
     fx.sparks(w.x - 20, GROUND_Y - 26, '#ffb13d', 22);
     fx.sparks(w.x - 44, GROUND_Y - 12, '#ff8a3d', 14);
