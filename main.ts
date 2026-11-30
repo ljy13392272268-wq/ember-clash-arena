@@ -37,12 +37,23 @@ if (!existsSync(join(gameDir, 'index.html'))) fail('game/ 里没有 index.html')
 if (!existsSync(outDir)) {
   mkdirSync(outDir, { recursive: true });
 } else {
+  // 第 5 轮 P2-2：逐条删、逐条包 try/catch。挂载点 0755 或 1777 sticky 有 root
+  // 残留时 rmSync 抛 EACCES（force 不吞 EACCES），要打出明确原因而不是原始栈。
   for (const entry of readdirSync(outDir)) {
-    rmSync(join(outDir, entry), { recursive: true, force: true });
+    try {
+      rmSync(join(outDir, entry), { recursive: true, force: true });
+    } catch {
+      fail(`挂载点里 ${entry} 删不掉：挂载点须对 uid 65534 可写、非 sticky 或无 root 残留`);
+    }
   }
 }
-cpSync(gameDir, join(outDir, 'game'), { recursive: true });
-cpSync(shotsDir, join(outDir, 'screenshots'), { recursive: true });
+try {
+  cpSync(gameDir, join(outDir, 'game'), { recursive: true });
+  cpSync(shotsDir, join(outDir, 'screenshots'), { recursive: true });
+} catch {
+  // 同一类失败：0755 挂载点在 cpSync 处 EACCES，同样只报明确原因。
+  fail('挂载点不可写：/output 须对 uid 65534 可写才能拷入 game/ 与 screenshots/');
+}
 
 let dossier: Uint8Array;
 try {

@@ -65,7 +65,9 @@ export function resolveCombat(attacker, defender, fx) {
   // 火花若还落胸口会和剑身差 140px。夹到对手身体范围内（头顶到脚底）。
   let hy = defender.y - 95;
   if (attacker.attackKind === 'airLight') {
-    hy = Math.max(defender.y - 150, Math.min(attacker.y, defender.y - 10));
+    // 第 5 轮 P2-1：落地帧命中时火花上限 defender.y - 10 会把火花夹到 630，
+    // 比剑尖 645 低 15px。放宽到 defender.y + 4，落地帧火花落到脚底高度。
+    hy = Math.max(defender.y - 150, Math.min(attacker.y, defender.y + 4));
   }
   if (blocked) {
     fx.sparks(hx, hy, '#7fd4ff', 10);
