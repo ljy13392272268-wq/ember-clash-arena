@@ -80,6 +80,11 @@ export class Input {
     return kind;
   }
 
+  // 只看不取：轻击取消窗口判断用，不消耗锁存。
+  peekBufferedMove(p) {
+    return this.buffers[p];
+  }
+
   takeDash(p) {
     const d = this.dashQueued[p];
     this.dashQueued[p] = null;

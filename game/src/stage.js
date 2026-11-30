@@ -42,27 +42,49 @@ export class Embers {
 function ridge(ctx, baseY, amp, color, seed) {
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.moveTo(0, CANVAS_H);
-  ctx.lineTo(0, baseY);
-  for (let x = 0; x <= CANVAS_W; x += 80) {
+  ctx.moveTo(-80, CANVAS_H);
+  ctx.lineTo(-80, baseY);
+  for (let x = -80; x <= CANVAS_W + 80; x += 80) {
     const y = baseY - Math.abs(Math.sin(x * 0.004 + seed)) * amp - Math.sin(x * 0.011 + seed * 2) * amp * 0.4;
     ctx.lineTo(x, y);
   }
-  ctx.lineTo(CANVAS_W, CANVAS_H);
+  ctx.lineTo(CANVAS_W + 80, CANVAS_H);
   ctx.closePath();
   ctx.fill();
 }
 
+// 飞鸟：4 只远影，沿天空缓飞（位置只由时间决定，无状态；剪影两笔翅膀）。
+function drawBirds(ctx, t) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(28, 14, 30, 0.85)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 4; i++) {
+    const x = ((i * 370 + t * 14) % 1440) - 80;
+    const y = 110 + i * 38 + Math.sin(t * 0.9 + i * 2) * 8;
+    const flap = Math.sin(t * 6 + i * 1.7) * 6;
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y - flap);
+    ctx.quadraticCurveTo(x, y + 3, x, y);
+    ctx.quadraticCurveTo(x, y + 3, x + 12, y - flap);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function torch(ctx, x, t, flip) {
   const sway = Math.sin(t * 2.2 + x) * 3;
+  // 火把光晕呼吸：半径与亮度随时间起伏
+  const glowR = 90 + Math.sin(t * 2 + x) * 8;
+  const glowA = 0.45 + 0.08 * Math.sin(t * 3.1 + x);
   ctx.save();
   ctx.translate(x, GROUND_Y);
   // 火光
-  const glow = ctx.createRadialGradient(0, -118, 4, 0, -118, 90);
-  glow.addColorStop(0, 'rgba(255, 170, 60, 0.5)');
+  const glow = ctx.createRadialGradient(0, -118, 4, 0, -118, glowR);
+  glow.addColorStop(0, `rgba(255, 170, 60, ${glowA})`);
   glow.addColorStop(1, 'rgba(255, 170, 60, 0)');
   ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(0, -118, 90, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, -118, glowR, 0, Math.PI * 2); ctx.fill();
   // 杆
   ctx.fillStyle = '#4a3220';
   ctx.fillRect(-4, -96, 8, 96);
@@ -85,14 +107,14 @@ function torch(ctx, x, t, flip) {
 }
 
 export function drawStage(ctx, embers, t) {
-  // 天空：深紫到橙红的黄昏渐变
+  // 天空：深紫到橙红的黄昏渐变（左右各外扩 40px：相机缩放 + 震屏时边缘不露空白）
   const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
   sky.addColorStop(0, '#241a3d');
   sky.addColorStop(0.45, '#5b2a4a');
   sky.addColorStop(0.8, '#b5502e');
   sky.addColorStop(1, '#e07b35');
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, CANVAS_W, GROUND_Y + 4);
+  ctx.fillRect(-40, -40, CANVAS_W + 80, GROUND_Y + 44);
 
   // 低日
   const sun = ctx.createRadialGradient(880, 330, 8, 880, 330, 150);
@@ -104,9 +126,13 @@ export function drawStage(ctx, embers, t) {
   ctx.fillStyle = '#ffd98a';
   ctx.beginPath(); ctx.arc(880, 330, 46, 0, Math.PI * 2); ctx.fill();
 
-  // 远山两层
+  // 远山三层（最远一层更新、更淡，大气透视）
+  ridge(ctx, 400, 60, '#4a2f5e', 6.1);
   ridge(ctx, 470, 120, '#3a2350', 1.7);
   ridge(ctx, 540, 90, '#2c1a3e', 4.2);
+
+  // 飞鸟
+  drawBirds(ctx, t);
 
   // 石台地面
   const ground = ctx.createLinearGradient(0, GROUND_Y, 0, CANVAS_H);
@@ -114,10 +140,10 @@ export function drawStage(ctx, embers, t) {
   ground.addColorStop(0.12, '#4a382a');
   ground.addColorStop(1, '#2a1f18');
   ctx.fillStyle = ground;
-  ctx.fillRect(0, GROUND_Y, CANVAS_W, CANVAS_H - GROUND_Y);
+  ctx.fillRect(-40, GROUND_Y, CANVAS_W + 80, CANVAS_H - GROUND_Y + 40);
   // 台面高光与界线
   ctx.fillStyle = 'rgba(255, 180, 100, 0.22)';
-  ctx.fillRect(0, GROUND_Y, CANVAS_W, 3);
+  ctx.fillRect(-40, GROUND_Y, CANVAS_W + 80, 3);
   ctx.strokeStyle = 'rgba(255, 200, 120, 0.16)';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(90, GROUND_Y + 2); ctx.lineTo(1190, GROUND_Y + 2); ctx.stroke();

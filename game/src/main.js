@@ -13,7 +13,7 @@ import { resolveCombat, resolveWaves, canUseSpecial, spendSpecial, Wave } from '
 import { Embers, drawStage } from './stage.js';
 import {
   Particles, FloatTexts, drawFighter, drawWaves, drawHUD, drawCenterBanner,
-  drawTitle, drawMatchEnd,
+  drawTitle, drawMatchEnd, drawCombo,
 } from './render.js';
 import { shotParam, stageShot, markReady } from './shots.js';
 
@@ -44,6 +44,12 @@ const game = {
   roundEndT: 0,
   time: 0,
   prevJump: [false, false],
+  // 连击：count 在 0.8s 窗口内同一攻击者再次命中时 +1；格挡/超时清零。
+  // victim 是受击者（大字跟它走）；maxCombo 是本场双方各自的最高连击。
+  combo: { count: 0, t: 0, by: -1, victim: null },
+  maxCombo: [0, 0],
+  // 相机：纯渲染层缩放参数（世界坐标不动），调试手柄只读暴露，供核验脚本换算。
+  camera: { s: 1, left: 0, top: 0 },
 };
 
 // 特效接口：combat.js 只通过它触发画面反馈。
@@ -78,6 +84,13 @@ Object.defineProperties(debugHandle, {
   paused: { get: () => game.paused },
   // 冲击波现状（调试/验证用）：位置、方向、是否已命中
   waves: { get: () => game.waves.map((w) => ({ x: Math.round(w.x), dir: w.dir, dead: w.dead, hasHit: w.hasHit })) },
+  // 连击计数（调试/验证用）：当前连击数、归属玩家、双方本场最高连击
+  combo: { get: () => game.combo.count },
+  comboBy: { get: () => game.combo.by },
+  maxCombo1: { get: () => game.maxCombo[0] },
+  maxCombo2: { get: () => game.maxCombo[1] },
+  // 相机（调试/验证用）：世界坐标 → 屏幕坐标 sx=(wx-left)*s，sy=(wy-top)*s
+  camera: { get: () => ({ s: game.camera.s, left: Math.round(game.camera.left), top: Math.round(game.camera.top) }) },
   // 静音状态：M 键切换；masterGain 为 0 即真静音
   muted: { get: () => game.sound.muted },
   masterGain: { get: () => (game.sound.master ? game.sound.master.gain.value : null) },
@@ -89,6 +102,9 @@ debugHandle.snapshot = () => ({
   action1: debugHandle.action1, action2: debugHandle.action2,
   round: debugHandle.round, wins1: debugHandle.wins1, wins2: debugHandle.wins2,
   secondsLeft: debugHandle.secondsLeft,
+  combo: debugHandle.combo, comboBy: debugHandle.comboBy,
+  maxCombo1: debugHandle.maxCombo1, maxCombo2: debugHandle.maxCombo2,
+  camera: debugHandle.camera,
 });
 Object.freeze(debugHandle);
 window.__emberClash = debugHandle;
@@ -99,6 +115,8 @@ function startMatch() {
   game.b.wins = 0;
   game.round = 1;
   game.matchWinner = null;
+  game.maxCombo = [0, 0];
+  resetCombo();
   startRound();
 }
 
@@ -114,6 +132,25 @@ function startRound() {
   game.scene = 'intro';
   game.introT = 0;
   game.input.clearBuffers();
+  resetCombo();
+}
+
+// 连击：同一攻击者在 0.8s 窗口内再次命中则 +1，否则从 1 重新计；
+// 受击者是大字跟随的目标；双方本场最高连击同步更新。
+function registerHit(attackerIdx, defender) {
+  const c = game.combo;
+  if (c.t > 0 && c.by === attackerIdx && c.count > 0) c.count += 1;
+  else { c.count = 1; c.by = attackerIdx; }
+  c.victim = defender;
+  c.t = 0.8;
+  if (c.count > game.maxCombo[attackerIdx]) game.maxCombo[attackerIdx] = c.count;
+}
+
+function resetCombo() {
+  game.combo.count = 0;
+  game.combo.t = 0;
+  game.combo.by = -1;
+  game.combo.victim = null;
 }
 
 function beginFight() {
@@ -221,6 +258,17 @@ function tryBufferedAttacks() {
   for (let p = 0; p < 2; p++) {
     const f = p === 0 ? game.a : game.b;
     if (f.state === 'ko' || f.state === 'win' || f.state === 'hit') continue;
+    // 轻击取消（连段窗口）：轻击命中后进入收招，锁存的轻击可直接接续，
+    // 不必等整招 0.31s 打完。只认轻击、只认命中后（attackHasHit），
+    // 非轻击的锁存不消耗，留到收招结束按原规则执行。
+    if (f.state === 'attack' && f.attackKind === 'light' && f.attackHasHit && f.onGround) {
+      const mv = f.def.moves.light;
+      if (f.stateT >= mv.startup + mv.active && game.input.peekBufferedMove(p) === 'light') {
+        game.input.takeBufferedMove(p);
+        f.startAttack('light');
+      }
+      continue;
+    }
     if (f.state !== 'idle' && f.state !== 'walk' && f.state !== 'jump' && f.state !== 'dash' && f.state !== 'block') continue;
     const kind = game.input.takeBufferedMove(p);
     if (!kind) continue;
@@ -286,6 +334,9 @@ function updateFight(dt) {
   if (hitA && !hitA.blocked) { if (hitA.kind === 'light') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
   if (hitB && !hitB.blocked) { if (hitB.kind === 'light') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
   if ((hitA && hitA.blocked) || (hitB && hitB.blocked)) game.sound.playBlock();
+  // 连击：未格挡的命中续连，格挡断连（超时断连见本函数末尾的计时）。
+  if (hitA) { if (hitA.blocked) resetCombo(); else registerHit(0, game.b); }
+  if (hitB) { if (hitB.blocked) resetCombo(); else registerHit(1, game.a); }
 
   // 冲击波在绝招 startup 结束的判定点生成（动画与飞行物同步）；
   // 若近身拳脚已命中，同一招的波不再重复伤人（只留画面）。
@@ -302,11 +353,21 @@ function updateFight(dt) {
     if (f.state !== 'attack' || f.attackKind !== 'special') f.wave = null;
   }
 
-  // 冲击波
+  // 冲击波（命中也计连击：波的主人是攻击者）
   for (const w of game.waves) w.update(dt);
-  resolveWaves(game.waves, game.a, fx);
-  resolveWaves(game.waves, game.b, fx);
+  for (const [defender, hits] of [[game.a, resolveWaves(game.waves, game.a, fx)], [game.b, resolveWaves(game.waves, game.b, fx)]]) {
+    for (const h of hits) {
+      if (h.blocked) resetCombo();
+      else registerHit(h.owner === game.a ? 0 : 1, defender);
+    }
+  }
   game.waves = game.waves.filter((w) => !w.dead);
+
+  // 连击窗口计时（只在对战推进时走，命中停顿期间冻结）
+  if (game.combo.t > 0) {
+    game.combo.t -= dt;
+    if (game.combo.t <= 0) resetCombo();
+  }
 
   // KO 判定
   if (!game.a.alive || !game.b.alive) {
@@ -355,31 +416,57 @@ function update(dt) {
   }
 }
 
+// 相机：纯渲染层缩放（第 1 轮 P2-6 安全改法）：以两名格斗者中点为中心
+// 放大 1.25 倍，世界坐标一律不动（判定、摆拍、调试手柄都不变）。
+// 取景窗钳制在画布内：左右边缘与天地都不会出画布、不会露出空白；
+// HUD、横幅、胜者画面在 restore 之后按屏幕空间画，不受缩放影响。
+const CAM_SCALE = 1.25;
+function cameraFor(a, b) {
+  const s = CAM_SCALE;
+  const viewW = CANVAS_W / s;
+  const viewH = CANVAS_H / s;
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2 - 95; // 两人躯干中心高度
+  const left = Math.max(0, Math.min(CANVAS_W - viewW, mx - viewW / 2));
+  const top = Math.max(0, Math.min(CANVAS_H - viewH, my - viewH / 2));
+  return { s, left, top };
+}
+
 function render() {
   ctx.save();
   ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
   if (game.shakeMag > 0) {
     ctx.translate((Math.random() - 0.5) * game.shakeMag, (Math.random() - 0.5) * game.shakeMag);
   }
-  drawStage(ctx, game.embers, game.time);
 
   if (game.scene === 'title') {
+    // 标题画面保持原构图，不缩放（标题截图已定稿，动它风险大于收益）。
+    drawStage(ctx, game.embers, game.time);
     drawFighter(ctx, game.a, game.time);
     drawFighter(ctx, game.b, game.time);
     drawTitle(ctx, game.a, game.b, game.time, game.input.mouse);
   } else {
-    // 每帧要画的动态对象清单（背景 → 角色 → 冲击波 → 粒子 → 飘字 → HUD/横幅）：
+    // 每帧要画的动态对象清单（背景 → 角色 → 冲击波 → 粒子 → 飘字 → 连击 → HUD/横幅）：
     //   drawStage：天空、远山、石台、火把、余烬（stage.js Embers）
     //   drawFighter ×2：两名格斗家（影子、受击闪白、KO 倒地）
     //   drawWaves：奥林绝招的地面冲击波（combat.js Wave）
     //   particles.draw：命中火花 / 格挡火花
     //   floats.draw：伤害数字 / “格挡”飘字
-    //   drawHUD / drawCenterBanner / drawMatchEnd：血条、能量、倒计时、胜点、横幅
+    //   drawCombo：连击大字（跟受击者走）
+    //   drawHUD / drawCenterBanner / drawMatchEnd：血条、能量、倒计时、胜点、横幅（屏幕空间）
+    const cam = cameraFor(game.a, game.b);
+    game.camera = cam;
+    ctx.save();
+    ctx.translate(-cam.left * cam.s, -cam.top * cam.s);
+    ctx.scale(cam.s, cam.s);
+    drawStage(ctx, game.embers, game.time);
     drawFighter(ctx, game.a, game.time);
     drawFighter(ctx, game.b, game.time);
     drawWaves(ctx, game.waves, game.time);
     game.particles.draw(ctx);
     game.floats.draw(ctx);
+    drawCombo(ctx, game.combo);
+    ctx.restore();
     drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round, game.sound.muted);
     if (game.scene === 'intro') {
       drawCenterBanner(ctx, 'ROUND ' + game.round, game.introT > INTRO_TIME * 0.55 ? 'FIGHT!' : 'READY');
@@ -390,7 +477,7 @@ function render() {
         drawCenterBanner(ctx, '平局', '重新打这一回合');
       }
     } else if (game.scene === 'matchEnd' && game.matchWinner) {
-      drawMatchEnd(ctx, game.matchWinner, game.a, game.b, game.input.mouse);
+      drawMatchEnd(ctx, game.matchWinner, game.a, game.b, game.input.mouse, game.maxCombo);
     }
     if (game.paused) {
       drawCenterBanner(ctx, '已暂停', '按 P 继续 · R 重开 · Q 回标题');

@@ -40,6 +40,9 @@ export function stageShot(game, scene) {
     fx.sparks(648, GROUND_Y - 110, '#ffb13d', 26);
     fx.sparks(648, GROUND_Y - 80, '#ff8a3d', 14);
     fx.floatText(648, GROUND_Y - 160, '6', '#ffffff');
+    // 连击摆拍：这一帧是 2 连段的第 2 击（绮罗轻击命中奥林，奥林受击中），
+    // 大字 “2 HITS!” 跟受击者走，与真实对打里同一帧的状态一致。
+    game.combo.count = 2; game.combo.t = 0.8; game.combo.by = 0; game.combo.victim = b;
     game.secondsLeft = 37;
   } else if (scene === 'special') {
     // 奥林放冲击波、绮罗起跳躲：与封面左右反过来。
@@ -67,6 +70,8 @@ export function stageShot(game, scene) {
     b.state = 'ko'; b.stateT = 0;
     game.scene = 'matchEnd';
     game.matchWinner = a;
+    // 胜者画面摆拍：本场最高连击（绮罗 3 连、奥林 1 连），与胜者行一致。
+    game.maxCombo = [3, 1];
     game.secondsLeft = 0;
   }
   game.frozen = true;

@@ -86,7 +86,9 @@ export function resolveCombat(attacker, defender, fx) {
 }
 
 // 奥林绝招打出的地面冲击波与对手的碰撞：跳起来躲得掉。
+// 返回本次命中的记录 [{ owner, defender, blocked }]（主循环用来计连击），无命中返回 []。
 export function resolveWaves(waves, defender, fx) {
+  const hits = [];
   for (const w of waves) {
     if (w.dead || w.hasHit) continue;
     if (w.owner === defender) continue; // 自己的波不伤自己
@@ -111,8 +113,10 @@ export function resolveWaves(waves, defender, fx) {
         fx.shake(SHAKE_SPECIAL);
       }
       if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
+      hits.push({ owner: w.owner, defender, blocked });
     }
   }
+  return hits;
 }
 
 // 绝招能不能放：能量够一段（50）且在地面、未出招。

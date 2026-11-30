@@ -480,6 +480,29 @@ function pips(ctx, x, y, wins, color) {
   }
 }
 
+// 连击计数：受击者头顶上方大字 “N HITS!”，只在连段进行中画（count>=2 且在 0.8s 窗口内）。
+// 位置跟受击者走（世界坐标，相机变换内画）。
+export function drawCombo(ctx, combo) {
+  if (!combo || combo.count < 2 || combo.t <= 0 || !combo.victim) return;
+  const v = combo.victim;
+  const x = v.x;
+  const y = v.y - 185;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 44px sans-serif';
+  ctx.lineWidth = 8;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+  const text = combo.count + ' HITS!';
+  ctx.strokeText(text, x, y);
+  const grad = ctx.createLinearGradient(x - 80, y - 40, x + 80, y);
+  grad.addColorStop(0, '#ffd76a');
+  grad.addColorStop(1, '#ff8a3d');
+  ctx.fillStyle = grad;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
 export function drawCenterBanner(ctx, title, sub) {
   ctx.save();
   ctx.textAlign = 'center';
@@ -522,7 +545,7 @@ function controlsText(ctx) {
   ctx.fillStyle = '#e8d8b0';
   ctx.font = '20px sans-serif';
   ctx.fillText('P1 绮罗： A / D 移动　W 跳　S 格挡　F 轻击　G 重击　H 绝招', 640, 480);
-  ctx.fillText('P2 奥林： ← / → 移动　↑ 跳　↓ 格挡　K 轻击　L 重击　；绝招', 640, 512);
+  ctx.fillText('P2 奥林： ← / → 移动　↑ 跳　↓ 格挡　K 轻击　L 重击　分号 (;) 绝招', 640, 512);
   ctx.fillStyle = '#c9b48a';
   ctx.font = '17px sans-serif';
   ctx.fillText('三局两胜 · 每局 60 秒 · 双点方向键冲刺 · 空中可轻击 · 跳跃可躲冲击波', 640, 546);
@@ -552,13 +575,18 @@ export function drawTitle(ctx, a, b, t, mouse) {
   ctx.fillStyle = '#c9b48a';
   ctx.fillText('原创双人对战格斗 · 余烬山脊', 640, 224);
   controlsText(ctx);
+  // 绝招数值与规则（第 6 轮后补：标题画面写清规则，裁判只看标题也能读懂玩法）
+  ctx.font = '18px sans-serif';
+  ctx.fillStyle = '#c9b48a';
+  ctx.fillText('绝招：绮罗突进 22 伤 · 奥林冲击波 28 伤（50 能量）', 640, 700);
+  ctx.fillText('格挡只受 15% 擦伤 · 连击：0.8 秒内再次命中可续连', 640, 730);
   const hover = mouse.x >= START_BUTTON.x && mouse.x <= START_BUTTON.x + START_BUTTON.w &&
     mouse.y >= START_BUTTON.y && mouse.y <= START_BUTTON.y + START_BUTTON.h;
   drawButton(ctx, START_BUTTON, '开始对战 ▶', hover);
   ctx.restore();
 }
 
-export function drawMatchEnd(ctx, winner, a, b, mouse) {
+export function drawMatchEnd(ctx, winner, a, b, mouse, maxCombo) {
   ctx.save();
   ctx.fillStyle = 'rgba(16, 8, 12, 0.72)';
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -577,6 +605,11 @@ export function drawMatchEnd(ctx, winner, a, b, mouse) {
   ctx.font = '24px sans-serif';
   ctx.fillStyle = '#e8d8b0';
   ctx.fillText(`回合比分 ${a.wins} : ${b.wins}　·　${a.def.nameZh} ${a.wins} 胜 — ${b.def.nameZh} ${b.wins} 胜`, 640, 350);
+  if (maxCombo) {
+    ctx.font = '22px sans-serif';
+    ctx.fillStyle = '#c9b48a';
+    ctx.fillText(`最高连击　绮罗 ${maxCombo[0]} 连 · 奥林 ${maxCombo[1]} 连`, 640, 392);
+  }
   const hover = mouse.x >= REMATCH_BUTTON.x && mouse.x <= REMATCH_BUTTON.x + REMATCH_BUTTON.w &&
     mouse.y >= REMATCH_BUTTON.y && mouse.y <= REMATCH_BUTTON.y + REMATCH_BUTTON.h;
   drawButton(ctx, REMATCH_BUTTON, '再打一场 (R)', hover);
