@@ -37,6 +37,7 @@ export const KIRA = {
     heavy:   { damage: 12, range: 118, startup: 0.22, active: 0.10, recovery: 0.30, hitstun: 0.48, blockstun: 0.24, knockback: 320, energy: 12, hitstop: 0.11 },
     special: { damage: 22, range: 150, startup: 0.16, active: 0.22, recovery: 0.42, hitstun: 0.70, blockstun: 0.30, knockback: 480, energy: 0,  hitstop: 0.16, lunge: 640 },
     airLight:{ damage: 6,  range: 88,  startup: 0.07, active: 0.14, recovery: 0.10, hitstun: 0.30, blockstun: 0.16, knockback: 110, energy: 8,  hitstop: 0.05 },
+    throw:   { damage: 10, range: 95, startup: 0.12, active: 0.10, recovery: 0.34, hitstun: 0.60, blockstun: 0, knockback: 420, energy: 10, hitstop: 0.12 }, // v12：投技——近身无视一切格挡，跳跃可躲，击倒
   },
 };
 
@@ -60,6 +61,7 @@ export const OLIN = {
     heavy:   { damage: 16, range: 122, startup: 0.32, active: 0.11, recovery: 0.38, hitstun: 0.52, blockstun: 0.26, knockback: 380, energy: 12, hitstop: 0.12 },
     special: { damage: 28, range: 90,  startup: 0.30, active: 0.12, recovery: 0.55, hitstun: 0.80, blockstun: 0.34, knockback: 560, energy: 0,  hitstop: 0.18, waveSpeed: 620, waveRange: 560 },
     airLight:{ damage: 8,  range: 92,  startup: 0.09, active: 0.15, recovery: 0.12, hitstun: 0.34, blockstun: 0.18, knockback: 140, energy: 8,  hitstop: 0.06 },
+    throw:   { damage: 10, range: 95, startup: 0.12, active: 0.10, recovery: 0.34, hitstun: 0.60, blockstun: 0, knockback: 420, energy: 10, hitstop: 0.12 }, // v12：投技——近身无视一切格挡，跳跃可躲，击倒
   },
 };
 
@@ -71,6 +73,10 @@ export const ARMOR_HITSTUN_FACTOR = { kira: 1.0, olin: 0.72 };
 export const COMBO_DAMAGE_DECAY = 0.9;
 export const COMBO_DAMAGE_MIN = 0.40;
 export const WALL_RECOIL_PX = 14;
+
+// 投技射程（v12）：中心间距 ≤95px 才抓得到；两人贴身最小间距 72px，
+// 所以投技只在贴身时成立；跳跃可躲（resolveThrow 要求受击方在地面）。
+export const THROW_RANGE = 95;
 
 // 相机动态缩放（第 7 轮 P1-1）：拉开间距时按需缩小，保证两人都在画内；
 // margin 是两人身体外侧各留的世界边距。
@@ -92,3 +98,10 @@ export const START_BUTTON = { x: 490, y: 600, w: 300, h: 64 };
 export const REMATCH_BUTTON = { x: 440, y: 590, w: 400, h: 64 };
 export const TITLE_BUTTON = { x: 490, y: 672, w: 300, h: 48 };
 export const MODE_ROW = { x: 440, y: 744, w: 400, h: 32 }; // 标题画面模式切换行（点击切换双人对战 / 对战电脑）
+
+// v11：选人 / 训练场按钮（标题屏与开始按钮并排三枚）与水墨主题切换（右上角）
+// 合并调整：选人/训练场按钮从开始按钮下方（y 676）移到与开始按钮同行（y 600），
+// 避免与 v10 的规则行（700/730）与模式行（744）重叠；三枚按钮各 280 宽、间距 30。
+export const SELECT_BUTTON = { x: 180, y: 600, w: 280, h: 64 };
+export const TRAINING_BUTTON = { x: 820, y: 600, w: 280, h: 64 };
+export const THEME_BUTTON = { x: 1072, y: 16, w: 192, h: 36 };

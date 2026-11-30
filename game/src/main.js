@@ -4,27 +4,38 @@
 import {
   CANVAS_W, CANVAS_H, GROUND_Y, GRAVITY, ROUND_TIME, ROUNDS_TO_WIN,
   INTRO_TIME, ROUND_END_TIME, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON,
-  MODE_ROW, KIRA, OLIN, CAM_MARGIN,
+  MODE_ROW, SELECT_BUTTON, TRAINING_BUTTON, THEME_BUTTON, KIRA, OLIN, CAM_MARGIN,
 } from './config.js';
 import { Input } from './input.js';
 import { SoundBank } from './audio.js';
 import { Fighter } from './fighter.js';
 import { CPUController } from './cpu.js';
-import { resolveCombat, resolveWaves, canUseSpecial, spendSpecial, Wave } from './combat.js';
+import { resolveCombat, resolveWaves, resolveThrow, canUseSpecial, spendSpecial, Wave } from './combat.js';
 import { Embers, drawStage } from './stage.js';
 import {
   Particles, FloatTexts, drawFighter, drawWaves, drawHUD, drawCenterBanner,
   drawTitle, drawMatchEnd, drawCombo,
 } from './render.js';
 import { shotParam, stageShot, markReady } from './shots.js';
+// v11：选人屏 / 训练场 / 水墨主题
+import { themeState, isInk, toggleTheme, setTheme } from './theme.js';
+import { createSelectState, SELECT_DEFS, SELECT_FIGHTER_X, drawSelect } from './select.js';
+import { createTrainingState, KEY_LABELS, drawTrainingOverlay } from './training.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
 const game = {
-  scene: 'title', // title | intro | fight | roundEnd | matchEnd
+  scene: 'title', // title | select | training | intro | fight | roundEnd | matchEnd
   a: new Fighter(KIRA, 0),
   b: new Fighter(OLIN, 1),
+  // v11：选人屏的展示角色（站左右两侧地上）与双方选定
+  selA: new Fighter(KIRA, 0),
+  selB: new Fighter(OLIN, 1),
+  select: createSelectState(),
+  selectedDefs: [KIRA, OLIN],
+  // v11：训练场状态（帧计数 + 输入历史）
+  training: createTrainingState(),
   round: 1,
   secondsLeft: ROUND_TIME,
   hitstopT: 0,
@@ -120,6 +131,14 @@ Object.defineProperties(debugHandle, {
   firstHitDone: { get: () => game.firstHitDone },
   // 当前飘字文本（第 10 轮，调试/验证用）：核验反馈大字是否出现过
   floats: { get: () => game.floats.list.map((f) => f.text) },
+  // v11：主题 / 选人 / 训练场状态（调试/验证用）
+  theme: { get: () => themeState.current },
+  selP1: { get: () => game.select.p1 },
+  selP2: { get: () => game.select.p2 },
+  selLocked: { get: () => (game.select.p1Locked ? 1 : 0) + (game.select.p2Locked ? 2 : 0) },
+  trainFrame: { get: () => game.training.frame },
+  trainHistory: { get: () => game.training.history.length },
+  dummyBlock: { get: () => game.b.blocking },
 });
 debugHandle.snapshot = () => ({
   scene: debugHandle.scene, hp1: debugHandle.hp1, hp2: debugHandle.hp2,
@@ -135,11 +154,20 @@ debugHandle.snapshot = () => ({
   stats: debugHandle.stats, roundLog: debugHandle.roundLog,
   lastAdv: debugHandle.lastAdv, firstHitDone: debugHandle.firstHitDone,
   floats: debugHandle.floats,
+  theme: debugHandle.theme,
+  selP1: debugHandle.selP1, selP2: debugHandle.selP2, selLocked: debugHandle.selLocked,
+  trainFrame: debugHandle.trainFrame, trainHistory: debugHandle.trainHistory,
+  dummyBlock: debugHandle.dummyBlock,
 });
 Object.freeze(debugHandle);
 window.__emberClash = debugHandle;
 
 function startMatch() {
+  // v11：按选人屏的选定重建双方（默认绮罗/奥林；镜像对局 P2 用替身配色）
+  const [dA, dB] = game.selectedDefs;
+  game.a = new Fighter(dA, 0);
+  game.b = new Fighter(dB, 1);
+  game.b.alt = dA === dB;
   game.paused = false; // 暂停中按 R 重开也要清暂停（toTitle 已清，只有这条路径漏）
   game.a.wins = 0;
   game.b.wins = 0;
@@ -244,6 +272,139 @@ function toTitle() {
   game.a.state = 'idle'; game.b.state = 'idle';
   game.paused = false;
 }
+// v11：进选人屏（展示角色站两侧地上，光标复位）
+function enterSelect() {
+  game.scene = 'select';
+  game.select = createSelectState();
+  game.selA.reset(SELECT_FIGHTER_X[0], 1);
+  game.selB.reset(SELECT_FIGHTER_X[1], -1);
+  game.selA.state = 'idle'; game.selB.state = 'idle';
+  game.input.clearBuffers();
+}
+
+// v11：进训练场（P1 满能量，假人满血，计时无限）
+function enterTraining() {
+  game.scene = 'training';
+  game.training = createTrainingState();
+  game.a.reset(400, 1);
+  game.b.reset(880, -1);
+  game.a.energy = 100;
+  game.b.energy = 100;
+  game.waves = [];
+  game.particles = new Particles();
+  game.floats = new FloatTexts();
+  game.secondsLeft = Infinity;
+  game.hitstopT = 0;
+  game.shakeMag = 0;
+  game.round = 1;
+  game.maxCombo = [0, 0];
+  resetCombo();
+  game.input.clearBuffers();
+}
+
+// v11：选人屏光标（沿检测：按住只动一次；锁了就不能再改）
+function updateSelect() {
+  const s = game.select;
+  const input = game.input;
+  const prev = s.prev || (s.prev = {});
+  const edge = (key, p, action) => {
+    const now = input.held(p, action);
+    const hit = now && !prev[key];
+    prev[key] = now;
+    return hit;
+  };
+  if (!s.p1Locked) {
+    if (edge('aL', 0, 'left')) s.p1 = (s.p1 + 1) % 2;
+    if (edge('aR', 0, 'right')) s.p1 = (s.p1 + 1) % 2;
+    if (edge('f', 0, 'light')) s.p1Locked = true;
+  }
+  if (!s.p2Locked) {
+    if (edge('bL', 1, 'left')) s.p2 = (s.p2 + 1) % 2;
+    if (edge('bR', 1, 'right')) s.p2 = (s.p2 + 1) % 2;
+    if (edge('k', 1, 'light')) s.p2Locked = true;
+  }
+}
+
+// v11：训练场更新——复用对打判定，但无计时、无回合结束；
+// 假人不攻击（↓ 格挡、↑ 跳），倒地后自动重置；输入历史按帧记。
+// 合并版：resolveCombat 传 game.time（反击/打空惩罚/完美格挡读时间窗）；
+// 扫腿命中补轻击音效（与 updateFight 同口径）；P1 对假人也能投技。
+function updateTraining(dt) {
+  const tr = game.training;
+  tr.frame += 1;
+  for (const code of game.input.takeKeyLog()) {
+    const label = KEY_LABELS[code] || code;
+    tr.history.push({ frame: tr.frame, label });
+    if (tr.history.length > 8) tr.history.shift();
+  }
+  const jumpHeld = game.input.held(1, 'jump');
+  const jump = jumpHeld && !tr.dummyJumpHeld;
+  tr.dummyJumpHeld = jumpHeld;
+  const dummyIntent = { move: 0, jump, block: game.input.held(1, 'block'), dashDir: 0 };
+
+  tryBufferedAttacks(); // 训练场里只跑 P1（见函数内 guard）
+  const evA = game.a.update(dt, fighterIntent(0, game.a), true);
+  game.b.update(dt, dummyIntent, true);
+  if (evA === 'jump') game.sound.playJump();
+
+  // 身体碰撞：两人不能穿过对方，保持最小间距
+  const minGap = game.a.halfW + game.b.halfW;
+  const gapNow = game.b.x - game.a.x;
+  if (Math.abs(gapNow) < minGap) {
+    const push = (minGap - Math.abs(gapNow)) / 2;
+    const sgn = gapNow >= 0 ? 1 : -1;
+    game.a.x -= sgn * push;
+    game.b.x += sgn * push;
+    game.a.x = Math.max(90 + game.a.halfW, Math.min(1190 - game.a.halfW, game.a.x));
+    game.b.x = Math.max(90 + game.b.halfW, Math.min(1190 - game.b.halfW, game.b.x));
+  }
+
+  const hitA = resolveCombat(game.a, game.b, fx, game.combo, game.time);
+  const hitB = resolveCombat(game.b, game.a, fx, game.combo, game.time);
+  if (hitA && !hitA.blocked) { if (hitA.kind === 'light' || hitA.kind === 'sweep') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
+  if (hitB && !hitB.blocked) { if (hitB.kind === 'light' || hitB.kind === 'sweep') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
+  if ((hitA && hitA.blocked) || (hitB && hitB.blocked)) game.sound.playBlock();
+  if (hitA) { if (hitA.blocked) resetCombo(); else registerHit(0, game.b, hitA.inHitstun); }
+  if (hitB) { if (hitB.blocked) resetCombo(); else registerHit(1, game.a, hitB.inHitstun); }
+  // 投技（v12 合并）：训练场里 P1 也能对假人投技（假人不攻击，只 P1 的投技有效）。
+  const throwA = resolveThrow(game.a, game.b, fx, game.combo);
+  if (throwA) { registerHit(0, game.b, throwA.inHitstun); game.sound.playHeavyHit(); }
+
+  // 冲击波在绝招 startup 结束的判定点生成（与 updateFight 同逻辑）
+  for (const f of [game.a, game.b]) {
+    if (f.def.id === 'olin' && f.state === 'attack' && f.attackKind === 'special' && !f.waveSpawned) {
+      if (f.stateT >= f.def.moves.special.startup) {
+        f.waveSpawned = true;
+        const w = new Wave(f.x + f.facing * 60, f.facing, f.def, f);
+        f.wave = w;
+        game.waves.push(w);
+      }
+    }
+    if (f.wave && f.attackHasHit) { f.wave.hasHit = true; f.wave = null; }
+    if (f.state !== 'attack' || f.attackKind !== 'special') f.wave = null;
+  }
+  for (const w of game.waves) w.update(dt);
+  for (const [defender, hits] of [[game.a, resolveWaves(game.waves, game.a, fx, game.combo)], [game.b, resolveWaves(game.waves, game.b, fx, game.combo)]]) {
+    for (const h of hits) {
+      if (h.blocked) resetCombo();
+      else registerHit(h.owner === game.a ? 0 : 1, defender, h.inHitstun);
+    }
+  }
+  game.waves = game.waves.filter((w) => !w.dead);
+
+  if (game.combo.t > 0) {
+    game.combo.t -= dt;
+    if (game.combo.t <= 0) resetCombo();
+  }
+
+  // 假人倒地后自动重置（训练不停）
+  if (!game.b.alive) {
+    game.b.reset(880, -1);
+    game.b.energy = 100;
+    game.floats.add(880, 420, '假人已重置', '#ffd76a');
+  }
+}
+
 
 // 全局键：回车开始、P 暂停、R 重开、Q 回标题、M 静音、C 切换对战电脑（仅标题画面）。
 game.input.onKeyDown = (code) => {
@@ -262,8 +423,28 @@ game.input.onKeyDown = (code) => {
   }
   if (code === 'Enter') {
     if (game.scene === 'title') startMatch();
+    else if (game.scene === 'select') {
+      // v11：两人确认后才开打，按选定重建双方
+      if (game.select.p1Locked && game.select.p2Locked) {
+        game.selectedDefs = [SELECT_DEFS[game.select.p1], SELECT_DEFS[game.select.p2]];
+        startMatch();
+      }
+    }
     else if (game.scene === 'matchEnd') startMatch();
     return;
+  }
+  // v11：Esc 从选人/训练场回标题；I 切换水墨主题；E 进选人、T 进训练场
+  if (code === 'Escape') {
+    if (game.scene === 'select' || game.scene === 'training') toTitle();
+    return;
+  }
+  if (code === 'KeyI') {
+    if (game.scene === 'title' || game.scene === 'select' || game.scene === 'training') toggleTheme();
+    return;
+  }
+  if (game.scene === 'title') {
+    if (code === 'KeyE') { enterSelect(); return; }
+    if (code === 'KeyT') { enterTraining(); return; }
   }
   if (code === 'KeyQ') {
     if (game.scene !== 'title') toTitle();
@@ -290,6 +471,9 @@ function handleClicks() {
     // 点模式行切换双人/对战电脑（第 10 轮）
     if (inRect(click, MODE_ROW)) { game.cpuMode = !game.cpuMode; game.cpu.reset(); }
     else if (inRect(click, START_BUTTON)) startMatch();
+    else if (inRect(click, SELECT_BUTTON)) enterSelect();
+    else if (inRect(click, TRAINING_BUTTON)) enterTraining();
+    else if (inRect(click, THEME_BUTTON)) toggleTheme();
   } else if (game.scene === 'matchEnd') {
     if (inRect(click, REMATCH_BUTTON)) startMatch();
     else if (inRect(click, TITLE_BUTTON)) toTitle();
@@ -321,6 +505,8 @@ function fighterIntent(p, f) {
 
 function tryBufferedAttacks() {
   for (let p = 0; p < 2; p++) {
+    // v11：训练场里假人不吃锁存出招（P2 键只控制格挡/跳）
+    if (game.scene === 'training' && p === 1) continue;
     const f = p === 0 ? game.a : game.b;
     if (f.state === 'ko' || f.state === 'win' || f.state === 'hit') continue;
     // 轻击取消（连段窗口）：轻击命中后进入收招，锁存的轻击可直接接续，
@@ -450,6 +636,12 @@ function updateFight(dt) {
   handleHit(hitA, 0);
   handleHit(hitB, 1);
 
+  // 投技（v12）：与普通攻击分开判定——无视一切格挡，只认近身 + 地面。
+  const throwA = resolveThrow(game.a, game.b, fx, game.combo);
+  const throwB = resolveThrow(game.b, game.a, fx, game.combo);
+  if (throwA) { registerHit(0, game.b, throwA.inHitstun); handleHit(throwA, 0); game.sound.playHeavyHit(); }
+  if (throwB) { registerHit(1, game.a, throwB.inHitstun); handleHit(throwB, 1); game.sound.playHeavyHit(); }
+
   // 冲击波在绝招 startup 结束的判定点生成（动画与飞行物同步）；
   // 若近身拳脚已命中，同一招的波不再重复伤人（只留画面）。
   for (const f of [game.a, game.b]) {
@@ -498,6 +690,14 @@ function update(dt) {
   if (game.scene === 'intro') {
     game.introT += dt;
     if (game.introT >= INTRO_TIME) beginFight();
+  } else if (game.scene === 'select') {
+    updateSelect();
+  } else if (game.scene === 'training') {
+    if (game.hitstopT > 0) {
+      game.hitstopT -= dt;
+    } else {
+      updateTraining(dt);
+    }
   } else if (game.scene === 'fight') {
     if (game.hitstopT > 0) {
       game.hitstopT -= dt;
@@ -565,6 +765,12 @@ function render() {
     drawFighter(ctx, game.a, game.time);
     drawFighter(ctx, game.b, game.time);
     drawTitle(ctx, game.a, game.b, game.time, game.input.mouse, game.cpuMode);
+  } else if (game.scene === 'select') {
+    // v11：选人屏——舞台 + 两侧展示角色 + 角色卡覆盖层（不缩放）
+    drawStage(ctx, game.embers, game.time);
+    drawFighter(ctx, game.selA, game.time);
+    drawFighter(ctx, game.selB, game.time);
+    drawSelect(ctx, game.select);
   } else {
     // 每帧要画的动态对象清单（背景 → 角色 → 冲击波 → 粒子 → 飘字 → 连击 → HUD/横幅）：
     //   drawStage：天空、远山、石台、火把、余烬（stage.js Embers）
@@ -587,7 +793,9 @@ function render() {
     game.floats.draw(ctx);
     drawCombo(ctx, game.combo);
     ctx.restore();
-    drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round, game.sound.muted, game.cpuMode, game.lastAdv);
+    // v11：训练场计时无限（画 ∞），并叠加帧数据表 + 输入历史
+    drawHUD(ctx, game.a, game.b, game.scene === 'training' ? Infinity : game.secondsLeft, game.round, game.sound.muted, game.cpuMode, game.lastAdv);
+    if (game.scene === 'training') drawTrainingOverlay(ctx, game);
     if (game.scene === 'intro') {
       drawCenterBanner(ctx, 'ROUND ' + game.round, game.introT > INTRO_TIME * 0.55 ? 'FIGHT!' : 'READY');
     } else if (game.scene === 'roundEnd') {

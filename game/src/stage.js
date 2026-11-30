@@ -2,6 +2,7 @@
 // 余烬粒子由主循环每帧推进，drawStage 只负责把背景画出来。
 
 import { CANVAS_W, CANVAS_H, GROUND_Y } from './config.js';
+import { isInk } from './theme.js'; // v11：水墨主题时舞台换纸底 + 墨色
 
 export class Embers {
   constructor() {
@@ -30,7 +31,8 @@ export class Embers {
     for (const p of this.parts) {
       const a = 0.35 + 0.4 * Math.abs(Math.sin(p.phase + p.y * 0.02));
       ctx.globalAlpha = a;
-      ctx.fillStyle = '#ffb347';
+      // v11：水墨主题里余烬是墨点，不再是橙色火星
+      ctx.fillStyle = isInk() ? '#3a3a3a' : '#ffb347';
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.s, 0, Math.PI * 2);
       ctx.fill();
@@ -106,7 +108,52 @@ function torch(ctx, x, t, flip) {
   ctx.restore();
 }
 
+// v11：水墨主题的火把——墨杆 + 朱红小焰，无光晕。
+function torchInk(ctx, x, t) {
+  const sway = Math.sin(t * 2.2 + x) * 3;
+  ctx.save();
+  ctx.translate(x, GROUND_Y);
+  ctx.fillStyle = '#2a2a2a';
+  ctx.fillRect(-4, -96, 8, 96);
+  ctx.fillRect(-7, -104, 14, 12);
+  ctx.fillStyle = '#b03030';
+  ctx.beginPath();
+  ctx.moveTo(-8 + sway, -100);
+  ctx.quadraticCurveTo(-13 + sway, -124, 0 + sway, -136 - Math.sin(t * 5 + x) * 4);
+  ctx.quadraticCurveTo(13 + sway, -124, 8 + sway, -100);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
 export function drawStage(ctx, embers, t) {
+  // v11：水墨主题——纸底、朱红印日、墨色淡洗远山、纸面地面、墨杆火把、
+  // 飞鸟本来就是墨色笔画、余烬变墨点（见 Embers.draw）。
+  if (isInk()) {
+    ctx.fillStyle = '#e9e2cf';
+    ctx.fillRect(-40, -40, CANVAS_W + 80, CANVAS_H + 80);
+    ctx.fillStyle = 'rgba(176, 48, 48, 0.12)';
+    ctx.beginPath(); ctx.arc(880, 330, 92, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#b03030';
+    ctx.beginPath(); ctx.arc(880, 330, 46, 0, Math.PI * 2); ctx.fill();
+    ridge(ctx, 400, 60, '#a89f88', 6.1);
+    ridge(ctx, 470, 120, '#8a8474', 1.7);
+    ridge(ctx, 540, 90, '#6e685a', 4.2);
+    drawBirds(ctx, t);
+    ctx.fillStyle = '#ddd5bf';
+    ctx.fillRect(-40, GROUND_Y, CANVAS_W + 80, CANVAS_H - GROUND_Y + 40);
+    ctx.fillStyle = 'rgba(58, 58, 58, 0.5)';
+    ctx.fillRect(-40, GROUND_Y, CANVAS_W + 80, 3);
+    ctx.strokeStyle = 'rgba(58, 58, 58, 0.35)';
+    ctx.lineWidth = 2;
+    for (let x = 180; x < CANVAS_W; x += 170) {
+      ctx.beginPath(); ctx.moveTo(x, GROUND_Y + 26); ctx.lineTo(x - 24, CANVAS_H); ctx.stroke();
+    }
+    torchInk(ctx, 130, t);
+    torchInk(ctx, 1150, t);
+    embers.draw(ctx);
+    return;
+  }
+
   // 天空：深紫到橙红的黄昏渐变（左右各外扩 40px：相机缩放 + 震屏时边缘不露空白）
   const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
   sky.addColorStop(0, '#241a3d');

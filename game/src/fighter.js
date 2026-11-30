@@ -36,6 +36,7 @@ export class Fighter {
     this.walkPhase = 0;
     this.waveSpawned = false; // 本次绝招是否已在判定点放出冲击波
     this.wave = null;         // 本次绝招放出的冲击波（用于防近身二段伤害）
+    this.alt = false;         // v11：镜像对局时 P2 用压暗替身配色
   }
 
   get halfW() { return this.def.halfW; }

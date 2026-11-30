@@ -4,11 +4,18 @@
 //   ?shot=brawl    激战：近身交手，火花四溅，双方血量一半左右
 //   ?shot=special  绝招瞬间：奥林在右放冲击波，绮罗在左起跳躲（与封面左右反过来）
 //   ?shot=finish   终结：一方倒地，另一方胜利姿势，胜者大字居中
+//   ?shot=select   v11 选人屏：P1 已锁定绮罗，P2 在奥林上未锁定
+//   ?shot=training v11 训练场：P1 轻击命中格挡中的假人，帧数据表 + 输入历史可见
+//   ?shot=ink      v11 水墨主题标题：纸底墨色 + 朱红印日
+//   ?shot=throw    v12 投技命中瞬间：绮罗贴身抱摔，奥林被抓起击飞
 
 import { GROUND_Y } from './config.js';
 import { Wave } from './combat.js';
+import { setTheme } from './theme.js';
+import { createSelectState } from './select.js';
+import { createTrainingState } from './training.js';
 
-export const SHOT_SCENES = ['title', 'brawl', 'special', 'finish'];
+export const SHOT_SCENES = ['title', 'brawl', 'special', 'finish', 'select', 'training', 'ink', 'throw'];
 
 export function shotParam() {
   const v = new URLSearchParams(window.location.search).get('shot');
@@ -24,6 +31,46 @@ export function stageShot(game, scene) {
     a.reset(270, 1); b.reset(1010, -1);
     a.state = 'idle'; b.state = 'idle';
     return 'title';
+  }
+  // v11：水墨主题标题（纸底墨色 + 朱红印日，标题布局与余烬版相同）
+  if (scene === 'ink') {
+    setTheme('ink');
+    game.scene = 'title';
+    a.reset(270, 1); b.reset(1010, -1);
+    a.state = 'idle'; b.state = 'idle';
+    return 'ink';
+  }
+  // v11：选人屏（P1 已锁定绮罗，P2 停在奥林未锁定，两枚角标状态都看得到）
+  if (scene === 'select') {
+    game.scene = 'select';
+    game.select = createSelectState();
+    game.select.p1Locked = true;
+    game.selA.reset(230, 1); game.selB.reset(1050, -1);
+    game.selA.state = 'idle'; game.selB.state = 'idle';
+    game.frozen = true;
+    return 'select';
+  }
+  // v11：训练场（P1 轻击命中格挡中的假人；帧数据表、输入历史、∞ 计时都可见）
+  if (scene === 'training') {
+    game.scene = 'training';
+    game.training = createTrainingState();
+    game.training.frame = 187;
+    game.training.history = [
+      { frame: 12, label: 'D 右移' }, { frame: 48, label: 'F 轻击' },
+      { frame: 61, label: 'F 轻击' }, { frame: 96, label: 'G 重击' },
+      { frame: 120, label: 'W 跳' }, { frame: 150, label: 'F 轻击' },
+      { frame: 161, label: 'H 绝招' }, { frame: 187, label: 'F 轻击' },
+    ];
+    a.reset(560, 1); b.reset(680, -1);
+    a.hp = 100; b.hp = 96;
+    a.energy = 50; b.energy = 100;
+    a.state = 'attack'; a.stateT = 0.13; a.attackKind = 'light'; a.attackHasHit = true;
+    b.state = 'block'; b.blocking = true; b.flashT = 0;
+    fx.sparks(648, GROUND_Y - 110, '#7fd4ff', 10);
+    fx.floatText(648, GROUND_Y - 160, '格挡', '#9fdcff');
+    game.secondsLeft = Infinity;
+    game.frozen = true;
+    return 'training';
   }
   game.scene = 'fight';
   game.round = 1;
@@ -62,6 +109,18 @@ export function stageShot(game, scene) {
     fx.sparks(w.x - 20, GROUND_Y - 26, '#ffb13d', 22);
     fx.sparks(w.x - 44, GROUND_Y - 12, '#ff8a3d', 14);
     game.secondsLeft = 24;
+  } else if (scene === 'throw') {
+    // 投技命中瞬间：绮罗贴身抱摔（stateT 0.16 在判定窗内），奥林被抓起、向后击飞。
+    a.reset(600, 1); b.reset(690, -1);
+    a.hp = 80; b.hp = 70; // 奥林刚吃一记投技 10 伤
+    a.energy = 30; b.energy = 40;
+    a.state = 'attack'; a.stateT = 0.16; a.attackKind = 'throw'; a.attackHasHit = true;
+    b.state = 'hit'; b.stateT = 0.1; b.hitstun = 0.6; b.flashT = 0;
+    fx.sparks(668, GROUND_Y - 110, '#ff5a3d', 26);
+    fx.sparks(668, GROUND_Y - 80, '#ffb13d', 14);
+    fx.floatText(668, GROUND_Y - 160, '投技！', '#ffb13d');
+    fx.floatText(668, GROUND_Y - 192, '10', '#ffffff');
+    game.secondsLeft = 45;
   } else if (scene === 'finish') {
     a.reset(360, 1); b.reset(930, -1);
     a.hp = 38; b.hp = 0;

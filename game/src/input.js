@@ -3,11 +3,11 @@
 
 export const P1_KEYS = {
   left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS',
-  light: 'KeyF', heavy: 'KeyG', special: 'KeyH',
+  light: 'KeyF', heavy: 'KeyG', special: 'KeyH', throw: 'KeyV',
 };
 export const P2_KEYS = {
   left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', block: 'ArrowDown',
-  light: 'KeyK', heavy: 'KeyL', special: 'Semicolon',
+  light: 'KeyK', heavy: 'KeyL', special: 'Semicolon', throw: 'KeyN',
 };
 
 // 输入缓冲：出招意图锁存——收招/硬直期按下的出招键不会过期丢掉，
@@ -18,17 +18,19 @@ const DASH_WINDOW = 0.28;   // 双点同一方向判定为冲刺的时间窗
 export class Input {
   constructor() {
     this.down = new Set();
-    // 每名玩家一个出招锁存槽：最新一次的出招意图（'light' | 'heavy' | 'special' | 'sweep' | null）
+    // 每名玩家一个出招锁存槽：最新一次的出招意图（'light' | 'heavy' | 'special' | 'sweep' | 'throw' | null）
     this.buffers = [ null, null ];
     // 每名玩家最近一次方向键按下：{ dir, time }，用于双点冲刺
     this.lastTap = [ null, null ];
     this.dashQueued = [ null, null ]; // 'left' | 'right' | null
     this.mouse = { x: 0, y: 0, clicked: false };
+    this.keyLog = []; // v11：训练场输入历史——每次按键的 code，按进入顺序排
     this.onKeyDown = null; // (code) => void，由主循环接管全局键
     this._onKeyDown = (e) => {
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.down.add(e.code);
+      this.keyLog.push(e.code);
       this._feedBuffer(e.code);
       if (this.onKeyDown) this.onKeyDown(e.code);
     };
@@ -61,6 +63,7 @@ export class Input {
     if (code === keys.light) this.buffers[p] = this.down.has(keys.block) ? 'sweep' : 'light';
     else if (code === keys.heavy) this.buffers[p] = 'heavy';
     else if (code === keys.special) this.buffers[p] = 'special';
+    else if (code === keys.throw) this.buffers[p] = 'throw'; // v12：投技也走同一套锁存
     else if (code === keys.left || code === keys.right) {
       const dir = code === keys.left ? 'left' : 'right';
       const prev = this.lastTap[p];
@@ -97,6 +100,13 @@ export class Input {
     return this.down.has(keys[action]);
   }
 
+  // 取出自上次取后新按下的键（训练场输入历史用）；取一次就清空。
+  takeKeyLog() {
+    const l = this.keyLog;
+    this.keyLog = [];
+    return l;
+  }
+
   takeClick() {
     const c = this.mouse.clicked;
     this.mouse.clicked = false;
@@ -106,5 +116,6 @@ export class Input {
   clearBuffers() {
     this.buffers = [ null, null ];
     this.dashQueued = [ null, null ];
+    this.keyLog = [];
   }
 }

@@ -2,7 +2,7 @@
 // 主循环每帧调 resolveCombat(attacker, defender, fx)：fx 是特效接口
 // { sparks(x, y, color, n), floatText(x, y, text, color), hitstop(sec), shake(px) }。
 
-import { HITSTOP_KO, SHAKE_HEAVY, SHAKE_SPECIAL, SHAKE_KO, ENERGY_MAX, SPECIAL_COST, ARENA_LEFT, ARENA_RIGHT, COMBO_DAMAGE_DECAY, COMBO_DAMAGE_MIN, WALL_RECOIL_PX } from './config.js';
+import { HITSTOP_KO, SHAKE_HEAVY, SHAKE_SPECIAL, SHAKE_KO, ENERGY_MAX, SPECIAL_COST, ARENA_LEFT, ARENA_RIGHT, COMBO_DAMAGE_DECAY, COMBO_DAMAGE_MIN, WALL_RECOIL_PX, THROW_RANGE } from './config.js';
 
 export class Wave {
   constructor(x, dir, def, owner = null) {
@@ -41,6 +41,7 @@ export function facingOpponent(a, b) {
 // 与 defender.lastWhiffT（上一招打空时刻）由主循环每帧写到受击方身上。
 export function resolveCombat(attacker, defender, fx, combo = null, now = 0) {
   if (!attacker.attackIsActive() || attacker.attackHasHit) return null;
+  if (attacker.attackKind === 'throw') return null; // v12：投技走 resolveThrow，不走普通判定（无视格挡）
   const move = attacker.def.moves[attacker.attackKind];
   const dist = Math.abs(defender.x - attacker.x);
   const reach = move.range + defender.halfW;
@@ -130,6 +131,44 @@ export function resolveCombat(attacker, defender, fx, combo = null, now = 0) {
   }
   return { kind: attacker.attackKind, blocked, damage: blocked ? Math.max(1, Math.round(dmg * 0.15)) : dmg, inHitstun, isCounter, isWhiffPunish, advFrames, hx, hy, perfect };
 }
+// 投技（v12）：近身抓取，无视一切格挡（站防与蹲防都破）；跳跃可躲；
+// 打空不命中、不消耗，收招 0.34s 可被罚；命中 10 伤 + 击飞（硬直 0.60s + 强击退）。
+// 与 resolveCombat 分开：投技没有 blocked 分支，格挡态的受击方也吃满伤害。
+// 合并版：返回值补齐 isCounter / isWhiffPunish / advFrames / hx / hy / perfect，
+// 与 resolveCombat 同口径，供主循环的 handleHit（统计 + 反馈大字 + 帧优势小字）用。
+export function resolveThrow(attacker, defender, fx, combo = null) {
+  if (attacker.attackKind !== 'throw') return null;
+  if (!attacker.attackIsActive() || attacker.attackHasHit) return null;
+  const move = attacker.def.moves.throw;
+  const dist = Math.abs(defender.x - attacker.x);
+  if (dist > THROW_RANGE || !facingOpponent(attacker, defender)) return null;
+  if (defender.state === 'ko') return null;
+  if (!defender.onGround) return null; // 跳跃可躲
+  const inHitstun = defender.state === 'hit' && defender.stateT < (defender.hitstun || 0.3);
+  let damageScale = 1;
+  if (combo && combo.t > 0 && combo.by === attacker.index && combo.count > 0 && inHitstun) {
+    damageScale = Math.max(COMBO_DAMAGE_MIN, Math.pow(COMBO_DAMAGE_DECAY, combo.count));
+  }
+  const dmg = damageScale === 1 ? move.damage : Math.max(1, Math.round(move.damage * damageScale));
+  const hitMove = damageScale === 1 ? move : { ...move, damage: dmg };
+  attacker.attackHasHit = true;
+  attacker.attackHitBlocked = false;
+  defender.takeHit(hitMove, attacker.facing, false); // 投技无视一切格挡
+  attacker.energy = Math.min(ENERGY_MAX, attacker.energy + move.energy);
+  const hx = defender.x - attacker.facing * defender.halfW * 0.4;
+  const hy = defender.y - 95;
+  // 帧优势（与 resolveCombat 同口径）：受击方硬直 − 攻击者剩余收招，换算成帧。
+  const moveTotal = move.startup + move.active + move.recovery;
+  const advFrames = Math.round((defender.hitstun - (moveTotal - attacker.stateT)) * 60);
+  fx.sparks(hx, hy, '#ff5a3d', 26);
+  fx.floatText(hx, hy - 30, '投技！', '#ffb13d');
+  fx.floatText(hx, hy - 62, String(dmg), '#ffffff');
+  fx.hitstop(move.hitstop);
+  fx.shake(SHAKE_HEAVY);
+  if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
+  return { kind: 'throw', blocked: false, damage: dmg, inHitstun, isCounter: false, isWhiffPunish: false, advFrames, hx, hy, perfect: false };
+}
+
 
 // 奥林绝招打出的地面冲击波与对手的碰撞：跳起来躲得掉。
 // 返回本次命中的记录 [{ owner, defender, blocked, inHitstun }]（主循环用来计连击），无命中返回 []。

@@ -1,7 +1,8 @@
 // render.js — 画面渲染：两名格斗家的剪影、血条能量条倒计时、火花与飘字、
 // 回合牌、胜者大字、标题画面。所有图都是现画的矢量造型，没有贴图。
 
-import { CANVAS_W, CANVAS_H, GROUND_Y, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON, ROUNDS_TO_WIN, KIRA, OLIN } from './config.js';
+import { CANVAS_W, CANVAS_H, GROUND_Y, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON, SELECT_BUTTON, TRAINING_BUTTON, THEME_BUTTON, ROUNDS_TO_WIN, KIRA, OLIN } from './config.js';
+import { isInk, inkColors, altColors } from './theme.js'; // v11：水墨主题配色 + 替身配色
 
 export class Particles {
   constructor() { this.list = []; }
@@ -51,7 +52,8 @@ export class FloatTexts {
       ctx.font = `bold ${f.size}px sans-serif`;
       ctx.lineWidth = f.size >= 44 ? 6 : 4; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
       ctx.strokeText(f.text, f.x, f.y);
-      ctx.fillStyle = f.color;
+      // v11：水墨主题纸底上白色飘字看不清，白色改墨色
+      ctx.fillStyle = (isInk() && f.color === '#ffffff') ? '#1a1a1a' : f.color;
       ctx.fillText(f.text, f.x, f.y);
     }
     ctx.globalAlpha = 1;
@@ -69,6 +71,14 @@ function limb(ctx, x1, y1, x2, y2, w, color) {
 // 尖端朝 dir 指明方向，身后拖着焦痕和余烬；射程将尽时渐隐。
 // w: { x, dir, rangeLeft }，y 固定贴地（GROUND_Y），跳起来能躲。
 export function drawWaves(ctx, waves, t) {
+  // v11：水墨主题里冲击波是墨浪 + 朱红亮核
+  const ink = isInk();
+  const flame = ink ? ['#8a8a8a', '#4a4a4a', '#222222'] : ['#ffd76a', '#ff8a3d', '#e8442e'];
+  const emberA = ink ? '#555555' : '#ff8a3d';
+  const emberB = ink ? '#777777' : '#ffd76a';
+  const core = ink ? '#b03030' : '#fff3c4';
+  const coreGlow = ink ? 'rgba(176, 48, 48, 0.35)' : 'rgba(255, 180, 80, 0.35)';
+  const speed = ink ? 'rgba(60, 60, 60, 0.8)' : 'rgba(255, 215, 106, 0.8)';
   for (const w of waves) {
     const fade = Math.min(1, w.rangeLeft / 150);
     const flick = 0.85 + 0.15 * Math.sin(t * 18 + w.x * 0.05);
@@ -84,7 +94,7 @@ export function drawWaves(ctx, waves, t) {
       const bx = w.x - w.dir * (26 + i * 15);
       const by = GROUND_Y - 10 - i * 5 - Math.sin(t * 9 + i * 2) * 3;
       ctx.globalAlpha = fade * (0.75 - i * 0.1);
-      ctx.fillStyle = i % 2 ? '#ff8a3d' : '#ffd76a';
+      ctx.fillStyle = i % 2 ? emberA : emberB;
       ctx.beginPath(); ctx.arc(bx, by, 5.5 - i * 0.6, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = fade * flick;
@@ -94,9 +104,9 @@ export function drawWaves(ctx, waves, t) {
     const tipX = w.x + w.dir * 80;
     const baseX = w.x - w.dir * 14;
     const grad = ctx.createLinearGradient(0, GROUND_Y - 40, 0, GROUND_Y);
-    grad.addColorStop(0, '#ffd76a');
-    grad.addColorStop(0.55, '#ff8a3d');
-    grad.addColorStop(1, '#e8442e');
+    grad.addColorStop(0, flame[0]);
+    grad.addColorStop(0.55, flame[1]);
+    grad.addColorStop(1, flame[2]);
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(tipX, GROUND_Y - 18);
@@ -105,12 +115,12 @@ export function drawWaves(ctx, waves, t) {
     ctx.lineTo(tipX, GROUND_Y - 4);
     ctx.closePath(); ctx.fill();
     // 亮核：移到焰身前部
-    ctx.fillStyle = '#fff3c4';
+    ctx.fillStyle = core;
     ctx.beginPath(); ctx.arc(w.x + w.dir * 45, GROUND_Y - 14, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255, 180, 80, 0.35)';
+    ctx.fillStyle = coreGlow;
     ctx.beginPath(); ctx.arc(w.x + w.dir * 45, GROUND_Y - 14, 14, 0, Math.PI * 2); ctx.fill();
     // 速度线：尖端前方 3 条拖影
-    ctx.strokeStyle = 'rgba(255, 215, 106, 0.8)';
+    ctx.strokeStyle = speed;
     ctx.lineWidth = 2.5;
     for (let i = 0; i < 3; i++) {
       const ly = GROUND_Y - 10 - i * 9;
@@ -125,7 +135,8 @@ export function drawWaves(ctx, waves, t) {
 
 // 画一名格斗家：按 state 摆姿势。x 是脚底中心，y 是脚底高度。
 export function drawFighter(ctx, f, t) {
-  const c = f.def.colors;
+  // v11：镜像对局 P2 用压暗替身配色；水墨主题用墨色配色
+  const c = f.alt ? altColors(f.def.colors) : isInk() ? inkColors(f.def) : f.def.colors;
   const dir = f.facing;
   const bob = Math.sin(t * 3 + f.index * 2) * 3;
   const flash = f.flashT > 0;
@@ -155,8 +166,8 @@ export function drawFighter(ctx, f, t) {
   const lean = f.state === 'hit' ? -dir * 0.22 : f.state === 'attack' ? dir * 0.10 : 0;
   ctx.rotate(lean);
 
-  // v10 扫腿：身体下沉 20px（髋/肩/头都往脚底靠），摆低身姿。
-  const crouch = (f.state === 'attack' && f.attackKind === 'sweep') ? 20 : 0;
+  // v10 扫腿 / v12 投技：身体下沉（扫腿 20px、投技 14px），摆低身姿。
+  const crouch = f.state === 'attack' ? (f.attackKind === 'sweep' ? 20 : f.attackKind === 'throw' ? 14 : 0) : 0;
   const hipY = (slim ? -58 : -62) + crouch;
   const shoulderY = (slim ? -104 : -108) + crouch;
   const headY = (slim ? -128 : -132) + crouch;
@@ -302,7 +313,11 @@ function drawArms(ctx, f, c, shoulderY, slim, t) {
     back = { x: dir * 20, y: shoulderY + 30 };
   } else if (st === 'attack' && move) {
     const phase = atkT < move.startup ? atkT / move.startup : 1;
-    if (kind === 'airLight') {
+    if (kind === 'throw') {
+      // 抱摔：下蹲前倾，双臂前伸向下抓人；前摇时双臂从胸前伸出，命中时伸到最远。
+      front = { x: dir * (16 + 28 * phase), y: shoulderY + 30 };
+      back = { x: dir * (10 + 22 * phase), y: shoulderY + 34 };
+    } else if (kind === 'airLight') {
       // 向下劈砍：前臂从举起（前摇）劈到脚底附近（命中），剑尖/拳头落在
       // 攻击者脚底高度——判定走脚底分支，画面也要用同一条肢体。
       // 命中时拳在脚底上 14px；剑从拳尖再向下伸 30px，剑尖正好落在脚底高度。
@@ -415,7 +430,9 @@ export function drawHUD(ctx, a, b, secondsLeft, round, muted, cpuMode = false, l
   ctx.strokeStyle = '#ffc93d'; ctx.lineWidth = 3; ctx.stroke();
   ctx.fillStyle = secondsLeft <= 10 ? '#ff5a3c' : '#ffe9b0';
   ctx.font = 'bold 30px sans-serif';
-  ctx.fillText(String(Math.max(0, Math.ceil(secondsLeft))), 640, 55);
+  // v11：训练场计时无限，画 ∞
+  const tText = Number.isFinite(secondsLeft) ? String(Math.max(0, Math.ceil(secondsLeft))) : '∞';
+  ctx.fillText(tText, 640, 55);
   // 决胜局标签（第 10 轮，学 T4/T8）：任一方再赢一局即夺冠时，计时下方写 FINAL ROUND。
   // 胜场金色圆点已在血条下（pips，y=122），本项只补这一行字。
   if (a.wins >= ROUNDS_TO_WIN - 1 || b.wins >= ROUNDS_TO_WIN - 1) {
@@ -434,7 +451,7 @@ export function drawHUD(ctx, a, b, secondsLeft, round, muted, cpuMode = false, l
   ctx.textAlign = 'right';
   ctx.fillText('能量 ENERGY ' + Math.round(b.energy) + '%', 932, 98);
   // 逐招帧优势小字（第 10 轮，学 T5）：上次命中招式名 + 帧优势，印在能量条下。
-  const moveName = { light: 'LIGHT 轻击', heavy: 'HEAVY 重击', sweep: 'SWEEP 扫腿', airLight: 'AIR 空轻', special: 'SPECIAL 绝招' };
+  const moveName = { light: 'LIGHT 轻击', heavy: 'HEAVY 重击', sweep: 'SWEEP 扫腿', airLight: 'AIR 空轻', special: 'SPECIAL 绝招', throw: 'THROW 投技' };
   const fmtAdv = (adv) => (adv >= 0 ? '+' : '') + adv + 'f';
   ctx.font = '13px sans-serif';
   ctx.fillStyle = '#c9b48a';
@@ -599,18 +616,19 @@ function drawButton(ctx, rect, label, hover) {
 function controlsText(ctx) {
   ctx.save();
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#e8d8b0';
+  // v11：水墨主题下纸底浅，字改墨色（余烬版保持原色）
+  ctx.fillStyle = isInk() ? '#3a3a3a' : '#e8d8b0';
   ctx.font = '20px sans-serif';
-  ctx.fillText('P1 绮罗： A / D 移动　W 跳　S 格挡　F 轻击　G 重击　H 绝招', 640, 480);
-  ctx.fillText('P2 奥林： ← / → 移动　↑ 跳　↓ 格挡　K 轻击　L 重击　分号 (;) 绝招', 640, 512);
-  ctx.fillStyle = '#c9b48a';
+  ctx.fillText('P1 绮罗： A / D 移动　W 跳　S 格挡　F 轻击　G 重击　H 绝招　V 投技', 640, 480);
+  ctx.fillText('P2 奥林： ← / → 移动　↑ 跳　↓ 格挡　K 轻击　L 重击　分号 (;) 绝招　N 投技', 640, 512);
+  ctx.fillStyle = isInk() ? '#5a5a5a' : '#c9b48a';
   ctx.font = '17px sans-serif';
   ctx.fillText('三局两胜 · 每局 60 秒 · 双点方向键冲刺 · 空中可轻击 · 跳跃可躲冲击波', 640, 546);
   ctx.fillText('P 暂停　R 重开　Q 回标题　M 静音　·　回车开始', 640, 574);
   ctx.restore();
 }
 
-// 标题屏招式表（第 10 轮，学 T3/T4/T6）：5 招的 STARTUP / RECOVER / REACH / DMG，
+// 标题屏招式表（第 10 轮，学 T3/T4/T6；合并版 6 招，加投技）：STARTUP / RECOVER / REACH / DMG，
 // 数值全部取自 config.js（KIRA / OLIN 两列，帧数 = 秒 × 60 四舍五入），现算现画。
 // 标题屏底部已被按键 + 规则占满，表放在标题与按键之间的空档（y 280–452）。
 function drawMoveTable(ctx) {
@@ -618,6 +636,7 @@ function drawMoveTable(ctx) {
     ['LIGHT 轻击', 'light'],
     ['HEAVY 重击', 'heavy'],
     ['SWEEP 扫腿', 'sweep'],
+    ['THROW 投技', 'throw'],
     ['AIR 空轻', 'airLight'],
     ['SPECIAL 绝招', 'special'],
   ];
@@ -639,7 +658,7 @@ function drawMoveTable(ctx) {
   ctx.fillText('DMG', 810, 300);
   ctx.font = '15px sans-serif';
   rows.forEach(([label, m], i) => {
-    const y = 320 + i * 20;
+    const y = 320 + i * 18;
     ctx.fillStyle = '#e8d8b0';
     ctx.textAlign = 'left';
     ctx.fillText(label, 400, y);
@@ -653,10 +672,31 @@ function drawMoveTable(ctx) {
   ctx.font = '14px sans-serif';
   ctx.fillStyle = '#c9b48a';
   ctx.textAlign = 'center';
-  ctx.fillText('扫腿破站防，蹲防可挡：后退方向 + 格挡', 640, 426);
+  ctx.fillText('扫腿破站防，蹲防可挡：后退方向 + 格挡', 640, 432);
   ctx.font = 'bold 15px sans-serif';
   ctx.fillStyle = '#ffd76a';
-  ctx.fillText('2 FIGHTERS · 60S · BEST OF 3 · SWEEP BEATS GUARD · VS CPU', 640, 452);
+  ctx.fillText('2 FIGHTERS · 60S · BEST OF 3 · SWEEP · THROW · VS CPU', 640, 456);
+  ctx.restore();
+}
+
+function inRect2(p, r) {
+  return p && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+// v11：小按钮（水墨主题切换用，36px 高、16px 字）
+function drawSmallButton(ctx, rect, label, hover) {
+  ctx.save();
+  ctx.fillStyle = hover ? 'rgba(255, 138, 61, 0.9)' : 'rgba(20, 12, 18, 0.75)';
+  ctx.beginPath();
+  ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd76a';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffe9b0';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 6);
   ctx.restore();
 }
 
@@ -676,24 +716,26 @@ export function drawTitle(ctx, a, b, t, mouse, cpuMode = false) {
   ctx.fillStyle = grad;
   ctx.fillText('EMBER CLASH', 640, 150);
   ctx.font = 'bold 30px sans-serif';
-  ctx.fillStyle = '#ffe9b0';
+  ctx.fillStyle = isInk() ? '#1a1a1a' : '#ffe9b0';
   ctx.fillText('余 烬 对 决', 640, 196);
   ctx.font = '18px sans-serif';
-  ctx.fillStyle = '#c9b48a';
+  ctx.fillStyle = isInk() ? '#4a4a4a' : '#c9b48a';
   ctx.fillText('原创双人对战格斗 · 余烬山脊', 640, 224);
   drawMoveTable(ctx);
   controlsText(ctx);
+  // v11：选人 / 训练场按钮与开始按钮并排三枚；水墨主题切换在右上角
+  drawButton(ctx, SELECT_BUTTON, '角色选择 (E)', inRect2(mouse, SELECT_BUTTON));
+  drawButton(ctx, START_BUTTON, '开始对战 ▶', inRect2(mouse, START_BUTTON));
+  drawButton(ctx, TRAINING_BUTTON, '训练场 (T)', inRect2(mouse, TRAINING_BUTTON));
+  drawSmallButton(ctx, THEME_BUTTON, isInk() ? '主题：水墨 (I)' : '主题：余烬 (I)', inRect2(mouse, THEME_BUTTON));
   // 绝招数值与规则（第 6 轮后补：标题画面写清规则，裁判只看标题也能读懂玩法）
   ctx.font = '18px sans-serif';
-  ctx.fillStyle = '#c9b48a';
-  ctx.fillText('绝招：绮罗突进 22 伤 · 奥林冲击波 28 伤（50 能量）', 640, 700);
+  ctx.fillStyle = isInk() ? '#4a4a4a' : '#c9b48a';
+  ctx.fillText('绝招：绮罗突进 22 伤 · 奥林冲击波 28 伤（50 能量）· 投技破一切格挡（V / N）', 640, 700);
   // 第 10 轮：完美格挡口径写进规则行（6 帧内 +10 能量，对扫腿无效），与 combat.js 一致；
   // 扫腿蹲防口径已移到招式表脚注，规则行只留格挡/完美格挡/连击。
   ctx.fillText('格挡 15% 擦伤 · 完美格挡 6 帧内 +10 能量（对扫腿无效）· 连击：硬直未消再命中可续连', 640, 730);
   ctx.fillText(cpuMode ? '模式：对战电脑 · 电脑操控奥林 [按 C 或点这里切换]' : '模式：双人对战 · 按 C 或点这里切换对战电脑', 640, 760);
-  const hover = mouse.x >= START_BUTTON.x && mouse.x <= START_BUTTON.x + START_BUTTON.w &&
-    mouse.y >= START_BUTTON.y && mouse.y <= START_BUTTON.y + START_BUTTON.h;
-  drawButton(ctx, START_BUTTON, '开始对战 ▶', hover);
   ctx.restore();
 }
 
