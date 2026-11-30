@@ -4,7 +4,7 @@
 import {
   CANVAS_W, CANVAS_H, GROUND_Y, GRAVITY, ROUND_TIME, ROUNDS_TO_WIN,
   INTRO_TIME, ROUND_END_TIME, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON,
-  KIRA, OLIN,
+  KIRA, OLIN, CAM_MARGIN,
 } from './config.js';
 import { Input } from './input.js';
 import { SoundBank } from './audio.js';
@@ -44,8 +44,9 @@ const game = {
   roundEndT: 0,
   time: 0,
   prevJump: [false, false],
-  // 连击：count 在 0.8s 窗口内同一攻击者再次命中时 +1；格挡/超时清零。
+  // 连击：受击方硬直未消时同一攻击者再次命中则 +1；格挡/超时/受击方已恢复则清零。
   // victim 是受击者（大字跟它走）；maxCombo 是本场双方各自的最高连击。
+  // 同一 combo 内伤害递减（第 7 轮 P0-1：第 n 段 ×0.9^(n-1)，最低 40%）。
   combo: { count: 0, t: 0, by: -1, victim: null },
   maxCombo: [0, 0],
   // 相机：纯渲染层缩放参数（世界坐标不动），调试手柄只读暴露，供核验脚本换算。
@@ -135,11 +136,14 @@ function startRound() {
   resetCombo();
 }
 
-// 连击：同一攻击者在 0.8s 窗口内再次命中则 +1，否则从 1 重新计；
+// 连击：同一攻击者在受击方硬直未消时再次命中则 +1，否则从 1 重新计；
 // 受击者是大字跟随的目标；双方本场最高连击同步更新。
-function registerHit(attackerIdx, defender) {
+// 第 7 轮 P2-2：只按 0.8s 计时不看硬直，会把已恢复后的重击也算连段——
+// 所以续连多一个条件 inHitstun（命中前受击方仍在硬直里，由 combat.js 在
+// takeHit 之前取）。0.8s 仍是上限（所有硬直都 <0.8s，实际不绑定）。
+function registerHit(attackerIdx, defender, inHitstun = true) {
   const c = game.combo;
-  if (c.t > 0 && c.by === attackerIdx && c.count > 0) c.count += 1;
+  if (c.t > 0 && c.by === attackerIdx && c.count > 0 && inHitstun) c.count += 1;
   else { c.count = 1; c.by = attackerIdx; }
   c.victim = defender;
   c.t = 0.8;
@@ -163,6 +167,9 @@ function endRound(winner, reason) {
   game.roundEndReason = reason;
   game.scene = 'roundEnd';
   game.roundEndT = 0;
+  resetCombo(); // 第 7 轮 P2-1：KO/时间到结算不再留连击大字（roundEnd 不跑
+  // updateFight，combo.t 冻结，大字会一直画在 K.O./胜者画面旁）；最高连击
+  // 在 maxCombo 里另存，不受影响。
   // 第 4 轮 P1-1 / P2-2：结算不再 1 帧瞬移落地。滞空者给一个向下的初速，
   // 在 roundEnd 里受重力自然下落、落地再 snap（见 update 的 roundEnd 分支）。
   // 这样 KO 胜者不会悬空打完 K.O. 和胜利画面，时间到也不会“啪”一下跳变；
@@ -259,9 +266,10 @@ function tryBufferedAttacks() {
     const f = p === 0 ? game.a : game.b;
     if (f.state === 'ko' || f.state === 'win' || f.state === 'hit') continue;
     // 轻击取消（连段窗口）：轻击命中后进入收招，锁存的轻击可直接接续，
-    // 不必等整招 0.31s 打完。只认轻击、只认命中后（attackHasHit），
+    // 不必等整招 0.31s 打完。只认轻击、只认未格挡的命中后（attackHasHit 且
+    // !attackHitBlocked；第 7 轮 P2-5：格挡后不取消），
     // 非轻击的锁存不消耗，留到收招结束按原规则执行。
-    if (f.state === 'attack' && f.attackKind === 'light' && f.attackHasHit && f.onGround) {
+    if (f.state === 'attack' && f.attackKind === 'light' && f.attackHasHit && !f.attackHitBlocked && f.onGround) {
       const mv = f.def.moves.light;
       if (f.stateT >= mv.startup + mv.active && game.input.peekBufferedMove(p) === 'light') {
         game.input.takeBufferedMove(p);
@@ -328,15 +336,16 @@ function updateFight(dt) {
     game.b.x = Math.max(90 + game.b.halfW, Math.min(1190 - game.b.halfW, game.b.x));
   }
 
-  // 命中判定（双向）
-  const hitA = resolveCombat(game.a, game.b, fx);
-  const hitB = resolveCombat(game.b, game.a, fx);
+  // 命中判定（双向）：把 game.combo 传进去，伤害递减按命中前的连击状态算
+  const hitA = resolveCombat(game.a, game.b, fx, game.combo);
+  const hitB = resolveCombat(game.b, game.a, fx, game.combo);
   if (hitA && !hitA.blocked) { if (hitA.kind === 'light') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
   if (hitB && !hitB.blocked) { if (hitB.kind === 'light') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
   if ((hitA && hitA.blocked) || (hitB && hitB.blocked)) game.sound.playBlock();
   // 连击：未格挡的命中续连，格挡断连（超时断连见本函数末尾的计时）。
-  if (hitA) { if (hitA.blocked) resetCombo(); else registerHit(0, game.b); }
-  if (hitB) { if (hitB.blocked) resetCombo(); else registerHit(1, game.a); }
+  // 续不续连看命中前受击方是否还在硬直（hit.inHitstun，第 7 轮 P2-2）。
+  if (hitA) { if (hitA.blocked) resetCombo(); else registerHit(0, game.b, hitA.inHitstun); }
+  if (hitB) { if (hitB.blocked) resetCombo(); else registerHit(1, game.a, hitB.inHitstun); }
 
   // 冲击波在绝招 startup 结束的判定点生成（动画与飞行物同步）；
   // 若近身拳脚已命中，同一招的波不再重复伤人（只留画面）。
@@ -355,10 +364,10 @@ function updateFight(dt) {
 
   // 冲击波（命中也计连击：波的主人是攻击者）
   for (const w of game.waves) w.update(dt);
-  for (const [defender, hits] of [[game.a, resolveWaves(game.waves, game.a, fx)], [game.b, resolveWaves(game.waves, game.b, fx)]]) {
+  for (const [defender, hits] of [[game.a, resolveWaves(game.waves, game.a, fx, game.combo)], [game.b, resolveWaves(game.waves, game.b, fx, game.combo)]]) {
     for (const h of hits) {
       if (h.blocked) resetCombo();
-      else registerHit(h.owner === game.a ? 0 : 1, defender);
+      else registerHit(h.owner === game.a ? 0 : 1, defender, h.inHitstun);
     }
   }
   game.waves = game.waves.filter((w) => !w.dead);
@@ -418,17 +427,22 @@ function update(dt) {
 
 // 相机：纯渲染层缩放（第 1 轮 P2-6 安全改法）：以两名格斗者中点为中心
 // 放大 1.25 倍，世界坐标一律不动（判定、摆拍、调试手柄都不变）。
+// 第 7 轮 P1-1：间距拉大时动态缩小——s = min(1.25, 1280/(间距+2×90))，
+// 间距 ≤844 时保持 1.25，最大间距 1028 时约 1.06，两人都能完整入画。
+// 第 7 轮 P2-3：top 不再跟随躯干中心，锚定地面（top = 800 − 800/s），
+// 跳跃时地面线不动；拉开间距时地面会随缩放下移 ≤30px（取景窗变高所致，
+// 不是浮动——top 只随 s 变，不随跳跃变）。
 // 取景窗钳制在画布内：左右边缘与天地都不会出画布、不会露出空白；
 // HUD、横幅、胜者画面在 restore 之后按屏幕空间画，不受缩放影响。
 const CAM_SCALE = 1.25;
 function cameraFor(a, b) {
-  const s = CAM_SCALE;
+  const gap = Math.abs(a.x - b.x);
+  const s = Math.min(CAM_SCALE, CANVAS_W / (gap + 2 * CAM_MARGIN));
   const viewW = CANVAS_W / s;
   const viewH = CANVAS_H / s;
   const mx = (a.x + b.x) / 2;
-  const my = (a.y + b.y) / 2 - 95; // 两人躯干中心高度
   const left = Math.max(0, Math.min(CANVAS_W - viewW, mx - viewW / 2));
-  const top = Math.max(0, Math.min(CANVAS_H - viewH, my - viewH / 2));
+  const top = Math.max(0, CANVAS_H - viewH);
   return { s, left, top };
 }
 

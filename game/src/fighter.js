@@ -26,6 +26,7 @@ export class Fighter {
     this.stateT = 0;
     this.attackKind = null;
     this.attackHasHit = false;
+    this.attackHitBlocked = false; // 本次攻击是否被格挡（第 7 轮 P2-5：格挡后不取消）
     this.onGround = true;
     this.blocking = false;
     this.dashT = 0;
@@ -45,6 +46,7 @@ export class Fighter {
     this.stateT = 0;
     this.attackKind = kind;
     this.attackHasHit = false;
+    this.attackHitBlocked = false;
     this.waveSpawned = false;
     this.wave = null;
     if (!this.onGround) this.state = 'attack'; // 空中轻击共用 attack 状态

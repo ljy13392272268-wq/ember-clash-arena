@@ -2,7 +2,7 @@
 // 主循环每帧调 resolveCombat(attacker, defender, fx)：fx 是特效接口
 // { sparks(x, y, color, n), floatText(x, y, text, color), hitstop(sec), shake(px) }。
 
-import { HITSTOP_KO, SHAKE_HEAVY, SHAKE_SPECIAL, SHAKE_KO, ENERGY_MAX, SPECIAL_COST } from './config.js';
+import { HITSTOP_KO, SHAKE_HEAVY, SHAKE_SPECIAL, SHAKE_KO, ENERGY_MAX, SPECIAL_COST, ARENA_LEFT, ARENA_RIGHT, COMBO_DAMAGE_DECAY, COMBO_DAMAGE_MIN, WALL_RECOIL_PX } from './config.js';
 
 export class Wave {
   constructor(x, dir, def, owner = null) {
@@ -37,7 +37,7 @@ export function facingOpponent(a, b) {
 // （约脚底上 95px），两者差 ≤90px 才算打到——跳起 116px 的对手，
 // 地面平砍够不着；空中轻击单独判，脚底或手部任一对上躯干中心就算打到，
 // 跳跃顶点也能打中站地对手，落地后继续的招贴地打完；空中被击中时火花位置用 defender.y 算，跟着身体走。
-export function resolveCombat(attacker, defender, fx) {
+export function resolveCombat(attacker, defender, fx, combo = null) {
   if (!attacker.attackIsActive() || attacker.attackHasHit) return null;
   const move = attacker.def.moves[attacker.attackKind];
   const dist = Math.abs(defender.x - attacker.x);
@@ -54,9 +54,32 @@ export function resolveCombat(attacker, defender, fx) {
   if (dist > reach || !facingOpponent(attacker, defender) || !verticalOk) return null;
   if (defender.state === 'ko') return null;
 
-  attacker.attackHasHit = true;
+  // 连段是否续上（第 7 轮 P2-2）：只看受击方是否还在硬直里，不只看 0.8s 窗口。
+  // 必须在 takeHit 之前取：takeHit 会把状态重置为 hit、stateT 清零。
+  const inHitstun = defender.state === 'hit' && defender.stateT < (defender.hitstun || 0.3);
+  // 连段伤害递减（第 7 轮 P0-1）：同一 combo 的第 n 段 ×0.9^(n-1)，最低 40%。
+  // combo 是主循环传进来的命中前状态；续不上的命中按第 1 段算（×1），
+  // 与 registerHit 的续连判定是同一条件，不会出现“断连了还吃折扣”。
+  let damageScale = 1;
+  if (combo && combo.t > 0 && combo.by === attacker.index && combo.count > 0 && inHitstun) {
+    damageScale = Math.max(COMBO_DAMAGE_MIN, Math.pow(COMBO_DAMAGE_DECAY, combo.count));
+  }
+  const dmg = damageScale === 1 ? move.damage : Math.max(1, Math.round(move.damage * damageScale));
+  const hitMove = damageScale === 1 ? move : { ...move, damage: dmg };
   const blocked = defender.blocking && facingOpponent(defender, attacker) && defender.onGround;
-  defender.takeHit(move, attacker.facing, blocked);
+  // attackHasHit 是“同一招只命中一次”的防重入 guard，必须置 true；
+  // 轻击取消窗口另用 attackHitBlocked 判断（第 7 轮 P2-5：格挡后不取消）。
+  attacker.attackHasHit = true;
+  attacker.attackHitBlocked = blocked;
+  defender.takeHit(hitMove, attacker.facing, blocked);
+  // 墙角后坐（第 7 轮 P0-1）：受击方已被墙钳住时，剩余击退转给攻击者，
+  // 每段向后 14px；墙角 4–5 段后间距超过轻击射程，自然断连。
+  // 开阔地不受影响（受击方不在墙边）；格挡命中也一样后坐，给墙角防守方留出路。
+  if ((attacker.facing > 0 && defender.x >= ARENA_RIGHT - defender.halfW - 0.5) ||
+      (attacker.facing < 0 && defender.x <= ARENA_LEFT + defender.halfW + 0.5)) {
+    attacker.x = Math.max(ARENA_LEFT + attacker.halfW,
+      Math.min(ARENA_RIGHT - attacker.halfW, attacker.x - attacker.facing * WALL_RECOIL_PX));
+  }
   attacker.energy = Math.min(ENERGY_MAX, attacker.energy + move.energy);
 
   const hx = defender.x - attacker.facing * defender.halfW * 0.4;
@@ -76,18 +99,20 @@ export function resolveCombat(attacker, defender, fx) {
   } else {
     const color = attacker.def.id === 'kira' ? '#ffb13d' : '#9fd8e8';
     fx.sparks(hx, hy, color, attacker.attackKind === 'light' ? 12 : 22);
-    fx.floatText(hx, hy - 30, String(move.damage), '#ffffff');
+    fx.floatText(hx, hy - 30, String(dmg), '#ffffff');
     fx.hitstop(move.hitstop);
     if (attacker.attackKind === 'heavy') fx.shake(SHAKE_HEAVY);
     if (attacker.attackKind === 'special') fx.shake(SHAKE_SPECIAL);
     if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
   }
-  return { kind: attacker.attackKind, blocked, damage: blocked ? Math.max(1, Math.round(move.damage * 0.15)) : move.damage };
+  return { kind: attacker.attackKind, blocked, damage: blocked ? Math.max(1, Math.round(dmg * 0.15)) : dmg, inHitstun };
 }
 
 // 奥林绝招打出的地面冲击波与对手的碰撞：跳起来躲得掉。
-// 返回本次命中的记录 [{ owner, defender, blocked }]（主循环用来计连击），无命中返回 []。
-export function resolveWaves(waves, defender, fx) {
+// 返回本次命中的记录 [{ owner, defender, blocked, inHitstun }]（主循环用来计连击），无命中返回 []。
+// combo 是主循环传进来的命中前状态：波的伤害也按同一规则递减；
+// 波不触发墙角后坐（第 7 轮 P0-1 只针对近身轻击链；放波的人离墙很远）。
+export function resolveWaves(waves, defender, fx, combo = null) {
   const hits = [];
   for (const w of waves) {
     if (w.dead || w.hasHit) continue;
@@ -98,7 +123,13 @@ export function resolveWaves(waves, defender, fx) {
       w.hasHit = true;
       w.dead = true;
       const blocked = defender.blocking && defender.facing !== w.dir && defender.onGround;
-      const fake = { damage: w.damage, hitstun: w.hitstun, knockback: w.knockback, blockstun: 0.34 };
+      const inHitstun = defender.state === 'hit' && defender.stateT < (defender.hitstun || 0.3);
+      let damageScale = 1;
+      if (combo && combo.t > 0 && combo.by === w.owner.index && combo.count > 0 && inHitstun) {
+        damageScale = Math.max(COMBO_DAMAGE_MIN, Math.pow(COMBO_DAMAGE_DECAY, combo.count));
+      }
+      const dmg = damageScale === 1 ? w.damage : Math.max(1, Math.round(w.damage * damageScale));
+      const fake = { damage: dmg, hitstun: w.hitstun, knockback: w.knockback, blockstun: 0.34 };
       defender.takeHit(fake, w.dir, blocked);
       if (blocked) {
         // 格挡反馈：蓝色小火花 + “格挡”飘字，轻停顿，不震屏
@@ -108,12 +139,12 @@ export function resolveWaves(waves, defender, fx) {
       } else {
         // 命中反馈：橙红大火花 + 伤害数字 + 重停顿 + 震屏
         fx.sparks(defender.x, 600, '#ff8a3d', 24);
-        fx.floatText(defender.x, 520, String(w.damage), '#ffffff');
+        fx.floatText(defender.x, 520, String(dmg), '#ffffff');
         fx.hitstop(w.hitstop);
         fx.shake(SHAKE_SPECIAL);
       }
       if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
-      hits.push({ owner: w.owner, defender, blocked });
+      hits.push({ owner: w.owner, defender, blocked, inHitstun });
     }
   }
   return hits;

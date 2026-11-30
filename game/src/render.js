@@ -579,7 +579,7 @@ export function drawTitle(ctx, a, b, t, mouse) {
   ctx.font = '18px sans-serif';
   ctx.fillStyle = '#c9b48a';
   ctx.fillText('绝招：绮罗突进 22 伤 · 奥林冲击波 28 伤（50 能量）', 640, 700);
-  ctx.fillText('格挡只受 15% 擦伤 · 连击：0.8 秒内再次命中可续连', 640, 730);
+  ctx.fillText('格挡只受 15% 擦伤 · 连击：硬直未消时再次命中可续连', 640, 730);
   const hover = mouse.x >= START_BUTTON.x && mouse.x <= START_BUTTON.x + START_BUTTON.w &&
     mouse.y >= START_BUTTON.y && mouse.y <= START_BUTTON.y + START_BUTTON.h;
   drawButton(ctx, START_BUTTON, '开始对战 ▶', hover);
