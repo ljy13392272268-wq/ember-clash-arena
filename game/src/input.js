@@ -18,7 +18,7 @@ const DASH_WINDOW = 0.28;   // 双点同一方向判定为冲刺的时间窗
 export class Input {
   constructor() {
     this.down = new Set();
-    // 每名玩家一个出招锁存槽：最新一次的出招意图（'light' | 'heavy' | 'special' | null）
+    // 每名玩家一个出招锁存槽：最新一次的出招意图（'light' | 'heavy' | 'special' | 'sweep' | null）
     this.buffers = [ null, null ];
     // 每名玩家最近一次方向键按下：{ dir, time }，用于双点冲刺
     this.lastTap = [ null, null ];
@@ -56,8 +56,9 @@ export class Input {
     if (p < 0) return;
     const keys = p === 0 ? P1_KEYS : P2_KEYS;
     const now = performance.now() / 1000;
-    // 出招键：锁存最新意图，覆盖旧的，不设过期时间
-    if (code === keys.light) this.buffers[p] = 'light';
+    // 出招键：锁存最新意图，覆盖旧的，不设过期时间。
+    // v10 扫腿：按住格挡键（S/↓）时按轻击，锁存 sweep 而不是 light。
+    if (code === keys.light) this.buffers[p] = this.down.has(keys.block) ? 'sweep' : 'light';
     else if (code === keys.heavy) this.buffers[p] = 'heavy';
     else if (code === keys.special) this.buffers[p] = 'special';
     else if (code === keys.left || code === keys.right) {

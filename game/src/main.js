@@ -4,11 +4,12 @@
 import {
   CANVAS_W, CANVAS_H, GROUND_Y, GRAVITY, ROUND_TIME, ROUNDS_TO_WIN,
   INTRO_TIME, ROUND_END_TIME, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON,
-  KIRA, OLIN, CAM_MARGIN,
+  MODE_ROW, KIRA, OLIN, CAM_MARGIN,
 } from './config.js';
 import { Input } from './input.js';
 import { SoundBank } from './audio.js';
 import { Fighter } from './fighter.js';
+import { CPUController } from './cpu.js';
 import { resolveCombat, resolveWaves, canUseSpecial, spendSpecial, Wave } from './combat.js';
 import { Embers, drawStage } from './stage.js';
 import {
@@ -51,12 +52,27 @@ const game = {
   maxCombo: [0, 0],
   // 相机：纯渲染层缩放参数（世界坐标不动），调试手柄只读暴露，供核验脚本换算。
   camera: { s: 1, left: 0, top: 0 },
+  // VS CPU（第 10 轮）：默认双人对战；cpuMode 时电脑操控 P2（奥林）。
+  cpuMode: false,
+  cpu: new CPUController(),
+  // 赛后统计（第 10 轮，学 T3/T6）：本场双方命中/伤害/被格挡/反击次数；roundLog 记逐回合结果。
+  stats: { hits: [0, 0], damage: [0, 0], blocked: [0, 0], counters: [0, 0] },
+  roundLog: [],
+  // 反馈标签（第 10 轮）：本场首中是否已出现；上次命中招式 + 帧优势（供 HUD 显示）。
+  firstHitDone: false,
+  lastAdv: [null, null],
+  // 完美格挡（第 10 轮）：每方格挡键按下的时刻（game.time）；打空惩罚：每方上一招打空的时刻。
+  blockPressT: [-Infinity, -Infinity],
+  lastWhiffT: [-Infinity, -Infinity],
+  prevBlock: [false, false],
 };
 
 // 特效接口：combat.js 只通过它触发画面反馈。
 const fx = {
   sparks: (x, y, color, n) => game.particles.sparks(x, y, color, n),
   floatText: (x, y, text, color) => game.floats.add(x, y, text, color),
+  floatSmall: (x, y, text, color) => game.floats.addSmall(x, y, text, color),
+  floatBig: (x, y, text, color) => game.floats.addBig(x, y, text, color),
   hitstop: (sec) => { game.hitstopT = Math.max(game.hitstopT, sec); },
   shake: (px) => { game.shakeMag = Math.max(game.shakeMag, px); game.shakeT = 0.35; },
 };
@@ -95,6 +111,15 @@ Object.defineProperties(debugHandle, {
   // 静音状态：M 键切换；masterGain 为 0 即真静音
   muted: { get: () => game.sound.muted },
   masterGain: { get: () => (game.sound.master ? game.sound.master.gain.value : null) },
+  // VS CPU：当前模式（调试/验证用）
+  cpuMode: { get: () => game.cpuMode },
+  // 赛后统计与反馈标签（第 10 轮，调试/验证用）
+  stats: { get: () => game.stats },
+  roundLog: { get: () => game.roundLog },
+  lastAdv: { get: () => game.lastAdv },
+  firstHitDone: { get: () => game.firstHitDone },
+  // 当前飘字文本（第 10 轮，调试/验证用）：核验反馈大字是否出现过
+  floats: { get: () => game.floats.list.map((f) => f.text) },
 });
 debugHandle.snapshot = () => ({
   scene: debugHandle.scene, hp1: debugHandle.hp1, hp2: debugHandle.hp2,
@@ -106,6 +131,10 @@ debugHandle.snapshot = () => ({
   combo: debugHandle.combo, comboBy: debugHandle.comboBy,
   maxCombo1: debugHandle.maxCombo1, maxCombo2: debugHandle.maxCombo2,
   camera: debugHandle.camera,
+  cpuMode: debugHandle.cpuMode,
+  stats: debugHandle.stats, roundLog: debugHandle.roundLog,
+  lastAdv: debugHandle.lastAdv, firstHitDone: debugHandle.firstHitDone,
+  floats: debugHandle.floats,
 });
 Object.freeze(debugHandle);
 window.__emberClash = debugHandle;
@@ -117,6 +146,14 @@ function startMatch() {
   game.round = 1;
   game.matchWinner = null;
   game.maxCombo = [0, 0];
+  // 第 10 轮统计/标签状态按整场重置（不在 startRound 里清，否则每回合清零）。
+  game.stats = { hits: [0, 0], damage: [0, 0], blocked: [0, 0], counters: [0, 0] };
+  game.roundLog = [];
+  game.firstHitDone = false;
+  game.lastAdv = [null, null];
+  game.blockPressT = [-Infinity, -Infinity];
+  game.lastWhiffT = [-Infinity, -Infinity];
+  game.prevBlock = [false, false];
   resetCombo();
   startRound();
 }
@@ -133,6 +170,7 @@ function startRound() {
   game.scene = 'intro';
   game.introT = 0;
   game.input.clearBuffers();
+  game.cpu.reset(); // 每回合电脑决策归零（防上一局的意图/冷却带过来）
   resetCombo();
 }
 
@@ -163,6 +201,8 @@ function beginFight() {
 }
 
 function endRound(winner, reason) {
+  // 逐回合记录（第 10 轮赛后统计）：回合号、胜者（中文名或“平局”）、结束方式。
+  game.roundLog.push({ round: game.round, winner: winner ? winner.def.nameZh : '平局', reason });
   game.roundWinner = winner;
   game.roundEndReason = reason;
   game.scene = 'roundEnd';
@@ -205,9 +245,16 @@ function toTitle() {
   game.paused = false;
 }
 
-// 全局键：回车开始、P 暂停、R 重开、Q 回标题、M 静音。
+// 全局键：回车开始、P 暂停、R 重开、Q 回标题、M 静音、C 切换对战电脑（仅标题画面）。
 game.input.onKeyDown = (code) => {
   game.sound.ensure();
+  if (code === 'KeyC') {
+    if (game.scene === 'title') {
+      game.cpuMode = !game.cpuMode;
+      game.cpu.reset();
+    }
+    return;
+  }
   if (code === 'KeyM') {
     const muted = game.sound.toggleMute();
     game.floats.add(640, 130, muted ? '静音 MUTE ON' : '声音 MUTE OFF', '#ffd76a');
@@ -239,8 +286,11 @@ function handleClicks() {
   const click = game.input.takeClick();
   if (!click) return;
   game.sound.ensure();
-  if (game.scene === 'title' && inRect(click, START_BUTTON)) startMatch();
-  else if (game.scene === 'matchEnd') {
+  if (game.scene === 'title') {
+    // 点模式行切换双人/对战电脑（第 10 轮）
+    if (inRect(click, MODE_ROW)) { game.cpuMode = !game.cpuMode; game.cpu.reset(); }
+    else if (inRect(click, START_BUTTON)) startMatch();
+  } else if (game.scene === 'matchEnd') {
     if (inRect(click, REMATCH_BUTTON)) startMatch();
     else if (inRect(click, TITLE_BUTTON)) toTitle();
   }
@@ -248,6 +298,14 @@ function handleClicks() {
 
 function fighterIntent(p, f) {
   const input = game.input;
+  // VS CPU（第 10 轮）：cpuMode 时 P2 的意图由电脑决策器给，走同一套
+  // fighterIntent / tryBufferedAttacks，不管键盘；跳跃边沿检测与真人同款。
+  if (game.cpuMode && p === 1) {
+    const ci = game.cpu.think(game, f, game.a, game.time, input);
+    const jump = ci.jumpHeld && !game.prevJump[p];
+    game.prevJump[p] = ci.jumpHeld;
+    return { move: ci.move, jump, block: ci.block, dashDir: ci.dashDir };
+  }
   const move = (input.held(p, 'right') ? 1 : 0) - (input.held(p, 'left') ? 1 : 0);
   const jumpHeld = input.held(p, 'jump');
   const jump = jumpHeld && !game.prevJump[p];
@@ -317,12 +375,31 @@ function updateFight(dt) {
     }
   }
 
+  // 打空记录要看“出招前”的状态，先记下来（第 10 轮 WHIFF PUNISH）。
+  const prevStateA = game.a.state, prevStateB = game.b.state;
   tryBufferedAttacks();
-  const evA = game.a.update(dt, fighterIntent(0, game.a), true);
-  const evB = game.b.update(dt, fighterIntent(1, game.b), true);
+  const intentA = fighterIntent(0, game.a);
+  const intentB = fighterIntent(1, game.b);
+  // 格挡键边沿（第 10 轮完美格挡）：格挡从松开→按下，记下 game.time；
+  // CPU 的格挡意图同样走这里（fighterIntent 已统一）。
+  for (const [p, intent] of [[0, intentA], [1, intentB]]) {
+    if (intent.block && !game.prevBlock[p]) game.blockPressT[p] = game.time;
+    game.prevBlock[p] = intent.block;
+  }
+  const evA = game.a.update(dt, intentA, true);
+  const evB = game.b.update(dt, intentB, true);
   if (evA === 'jump') game.sound.playJump();
   if (evB === 'jump') game.sound.playJump();
   if (evA === 'dash' || evB === 'dash') game.sound.playDash();
+  // 打空记录（第 10 轮 WHIFF PUNISH）：出招自然结束（回 idle/jump）且未命中 → 记打空时刻。
+  // 被打断（进 hit）不算打空；轻击取消链中途 state 仍是 attack，不算打空。
+  if (prevStateA === 'attack' && (game.a.state === 'idle' || game.a.state === 'jump') && !game.a.attackHasHit) game.lastWhiffT[0] = game.time;
+  if (prevStateB === 'attack' && (game.b.state === 'idle' || game.b.state === 'jump') && !game.b.attackHasHit) game.lastWhiffT[1] = game.time;
+  // 完美格挡与打空惩罚要读的时间写到格斗家身上，供 resolveCombat 用。
+  game.a.blockPressT = game.blockPressT[0];
+  game.b.blockPressT = game.blockPressT[1];
+  game.a.lastWhiffT = game.lastWhiffT[0];
+  game.b.lastWhiffT = game.lastWhiffT[1];
 
   // 身体碰撞：两人不能穿过对方，保持最小间距
   const minGap = game.a.halfW + game.b.halfW;
@@ -336,16 +413,42 @@ function updateFight(dt) {
     game.b.x = Math.max(90 + game.b.halfW, Math.min(1190 - game.b.halfW, game.b.x));
   }
 
-  // 命中判定（双向）：把 game.combo 传进去，伤害递减按命中前的连击状态算
-  const hitA = resolveCombat(game.a, game.b, fx, game.combo);
-  const hitB = resolveCombat(game.b, game.a, fx, game.combo);
-  if (hitA && !hitA.blocked) { if (hitA.kind === 'light') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
-  if (hitB && !hitB.blocked) { if (hitB.kind === 'light') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
+  // 命中判定（双向）：把 game.combo 传进去，伤害递减按命中前的连击状态算；
+  // 第 10 轮再传 game.time，供反击/打空惩罚/完美格挡读时间窗。
+  const hitA = resolveCombat(game.a, game.b, fx, game.combo, game.time);
+  const hitB = resolveCombat(game.b, game.a, fx, game.combo, game.time);
+  // 扫腿命中用轻击音效（低扫、快，不用重击的闷响）。
+  if (hitA && !hitA.blocked) { if (hitA.kind === 'light' || hitA.kind === 'sweep') game.sound.playLightHit(); else if (hitA.kind === 'heavy') game.sound.playHeavyHit(); }
+  if (hitB && !hitB.blocked) { if (hitB.kind === 'light' || hitB.kind === 'sweep') game.sound.playLightHit(); else if (hitB.kind === 'heavy') game.sound.playHeavyHit(); }
   if ((hitA && hitA.blocked) || (hitB && hitB.blocked)) game.sound.playBlock();
   // 连击：未格挡的命中续连，格挡断连（超时断连见本函数末尾的计时）。
   // 续不续连看命中前受击方是否还在硬直（hit.inHitstun，第 7 轮 P2-2）。
   if (hitA) { if (hitA.blocked) resetCombo(); else registerHit(0, game.b, hitA.inHitstun); }
   if (hitB) { if (hitB.blocked) resetCombo(); else registerHit(1, game.a, hitB.inHitstun); }
+  // 赛后统计与反馈标签（第 10 轮）：DAMAGE 计实际伤害（含擦伤）；HITS 只计未格挡；
+  // COUNTERS 只计反击命中；LAST ADV 只记未格挡命中的招式 + 帧优势。
+  const handleHit = (hit, attackerIdx) => {
+    if (!hit) return;
+    const st = game.stats;
+    st.damage[attackerIdx] += hit.damage;
+    if (hit.blocked) { st.blocked[attackerIdx] += 1; return; }
+    st.hits[attackerIdx] += 1;
+    game.lastAdv[attackerIdx] = { kind: hit.kind, adv: hit.advFrames };
+    if (hit.isCounter) st.counters[attackerIdx] += 1;
+    // 反馈大字：本场首中 > 反击 > 打空惩罚，同一命中只显示一种。
+    if (!game.firstHitDone) {
+      game.firstHitDone = true;
+      fx.floatBig(hit.hx, hit.hy - 110, 'FIRST ATTACK!', '#ffd76a');
+    } else if (hit.isCounter) {
+      fx.floatBig(hit.hx, hit.hy - 110, 'COUNTER!', '#ff8a3d');
+    } else if (hit.isWhiffPunish) {
+      fx.floatBig(hit.hx, hit.hy - 110, 'WHIFF PUNISH!', '#c9a0ff');
+    }
+    // 帧优势小字：±Nf ON HIT，贴在伤害数字上方。
+    fx.floatSmall(hit.hx, hit.hy - 62, (hit.advFrames >= 0 ? '+' : '') + hit.advFrames + 'f ON HIT', '#e8d8b0');
+  };
+  handleHit(hitA, 0);
+  handleHit(hitB, 1);
 
   // 冲击波在绝招 startup 结束的判定点生成（动画与飞行物同步）；
   // 若近身拳脚已命中，同一招的波不再重复伤人（只留画面）。
@@ -366,8 +469,11 @@ function updateFight(dt) {
   for (const w of game.waves) w.update(dt);
   for (const [defender, hits] of [[game.a, resolveWaves(game.waves, game.a, fx, game.combo)], [game.b, resolveWaves(game.waves, game.b, fx, game.combo)]]) {
     for (const h of hits) {
-      if (h.blocked) resetCombo();
-      else registerHit(h.owner === game.a ? 0 : 1, defender, h.inHitstun);
+      const ai = h.owner === game.a ? 0 : 1;
+      // 波的命中也进统计（DAMAGE 计实际伤害，含擦伤）；波不触发反馈大字/帧优势小字。
+      game.stats.damage[ai] += h.damage;
+      if (h.blocked) { resetCombo(); game.stats.blocked[ai] += 1; }
+      else { registerHit(ai, defender, h.inHitstun); game.stats.hits[ai] += 1; }
     }
   }
   game.waves = game.waves.filter((w) => !w.dead);
@@ -458,7 +564,7 @@ function render() {
     drawStage(ctx, game.embers, game.time);
     drawFighter(ctx, game.a, game.time);
     drawFighter(ctx, game.b, game.time);
-    drawTitle(ctx, game.a, game.b, game.time, game.input.mouse);
+    drawTitle(ctx, game.a, game.b, game.time, game.input.mouse, game.cpuMode);
   } else {
     // 每帧要画的动态对象清单（背景 → 角色 → 冲击波 → 粒子 → 飘字 → 连击 → HUD/横幅）：
     //   drawStage：天空、远山、石台、火把、余烬（stage.js Embers）
@@ -481,7 +587,7 @@ function render() {
     game.floats.draw(ctx);
     drawCombo(ctx, game.combo);
     ctx.restore();
-    drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round, game.sound.muted);
+    drawHUD(ctx, game.a, game.b, game.secondsLeft, game.round, game.sound.muted, game.cpuMode, game.lastAdv);
     if (game.scene === 'intro') {
       drawCenterBanner(ctx, 'ROUND ' + game.round, game.introT > INTRO_TIME * 0.55 ? 'FIGHT!' : 'READY');
     } else if (game.scene === 'roundEnd') {
@@ -491,7 +597,7 @@ function render() {
         drawCenterBanner(ctx, '平局', '重新打这一回合');
       }
     } else if (game.scene === 'matchEnd' && game.matchWinner) {
-      drawMatchEnd(ctx, game.matchWinner, game.a, game.b, game.input.mouse, game.maxCombo);
+      drawMatchEnd(ctx, game.matchWinner, game.a, game.b, game.input.mouse, game.maxCombo, game.stats, game.roundLog);
     }
     if (game.paused) {
       drawCenterBanner(ctx, '已暂停', '按 P 继续 · R 重开 · Q 回标题');

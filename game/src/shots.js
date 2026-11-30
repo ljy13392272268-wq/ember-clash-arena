@@ -28,19 +28,20 @@ export function stageShot(game, scene) {
   game.scene = 'fight';
   game.round = 1;
   if (scene === 'brawl') {
-    a.reset(560, 1); b.reset(680, -1);
+    // v10 封面：绮罗扫腿命中奥林（第 2 击，2 连段），火花贴地。
+    a.reset(560, 1); b.reset(660, -1);
     a.hp = 52; b.hp = 58;
     a.energy = 50; b.energy = 50;
-    a.state = 'attack'; a.stateT = 0.13; a.attackKind = 'light'; a.attackHasHit = true;
+    a.state = 'attack'; a.stateT = 0.21; a.attackKind = 'sweep'; a.attackHasHit = true;
     // 第 4 轮 P2-4：封面奥林全身白闪。注意闪光是二值的（flashT > 0 即全身
     // 纯白，没有“退到 26%”的中间态），而摆拍只画一帧、不跑 update，任何
     // flashT > 0 都会整张定格在全白——所以摆拍直接关掉闪光，受击仍靠
     // 火花 + 伤害数字 + 受击姿势表达。
     b.state = 'hit'; b.stateT = 0.05; b.hitstun = 0.3; b.flashT = 0;
-    fx.sparks(648, GROUND_Y - 110, '#ffb13d', 26);
-    fx.sparks(648, GROUND_Y - 80, '#ff8a3d', 14);
-    fx.floatText(648, GROUND_Y - 160, '6', '#ffffff');
-    // 连击摆拍：这一帧是 2 连段的第 2 击（绮罗轻击命中奥林，奥林受击中），
+    fx.sparks(648, GROUND_Y - 30, '#ffb13d', 26);
+    fx.sparks(648, GROUND_Y - 12, '#ff8a3d', 14);
+    fx.floatText(648, GROUND_Y - 80, '8', '#ffffff');
+    // 连击摆拍：这一帧是 2 连段的第 2 击（绮罗扫腿命中奥林，奥林受击中），
     // 大字 “2 HITS!” 跟受击者走，与真实对打里同一帧的状态一致。
     game.combo.count = 2; game.combo.t = 0.8; game.combo.by = 0; game.combo.victim = b;
     game.secondsLeft = 37;
@@ -72,6 +73,13 @@ export function stageShot(game, scene) {
     game.matchWinner = a;
     // 胜者画面摆拍：本场最高连击（绮罗 3 连、奥林 1 连），与胜者行一致。
     game.maxCombo = [3, 1];
+    // 第 10 轮赛后统计摆拍：与比分 2:0、最高连击 3/1 自洽的整场数据；
+    // 逐回合行：两回合都是绮罗 K.O. 获胜。
+    game.stats = { hits: [14, 9], damage: [96, 58], blocked: [3, 5], counters: [2, 1] };
+    game.roundLog = [
+      { round: 1, winner: '绮罗', reason: 'ko' },
+      { round: 2, winner: '绮罗', reason: 'ko' },
+    ];
     game.secondsLeft = 0;
   }
   game.frozen = true;

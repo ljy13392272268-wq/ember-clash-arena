@@ -33,6 +33,7 @@ export const KIRA = {
   },
   moves: {
     light:   { damage: 6,  range: 100, startup: 0.09, active: 0.08, recovery: 0.14, hitstun: 0.38, blockstun: 0.16, knockback: 100, energy: 8,  hitstop: 0.055 }, // v9：轻击硬直 0.34→0.38（P2-2 硬直门控后 8 连链容错约 75ms→104ms）
+    sweep:   { damage: 8,  range: 118, startup: 0.17, active: 0.08, recovery: 0.34, hitstun: 0.40, blockstun: 0.24, knockback: 140, energy: 8,  hitstop: 0.06 }, // v10：扫腿（下+轻击），破站防，只认蹲防
     heavy:   { damage: 12, range: 118, startup: 0.22, active: 0.10, recovery: 0.30, hitstun: 0.48, blockstun: 0.24, knockback: 320, energy: 12, hitstop: 0.11 },
     special: { damage: 22, range: 150, startup: 0.16, active: 0.22, recovery: 0.42, hitstun: 0.70, blockstun: 0.30, knockback: 480, energy: 0,  hitstop: 0.16, lunge: 640 },
     airLight:{ damage: 6,  range: 88,  startup: 0.07, active: 0.14, recovery: 0.10, hitstun: 0.30, blockstun: 0.16, knockback: 110, energy: 8,  hitstop: 0.05 },
@@ -55,6 +56,7 @@ export const OLIN = {
   },
   moves: {
     light:   { damage: 8,  range: 110, startup: 0.14, active: 0.09, recovery: 0.20, hitstun: 0.42, blockstun: 0.18, knockback: 110, energy: 8,  hitstop: 0.06 }, // v9：轻击硬直 0.38→0.42（同上，保持对称）
+    sweep:   { damage: 8,  range: 128, startup: 0.24, active: 0.08, recovery: 0.40, hitstun: 0.44, blockstun: 0.24, knockback: 140, energy: 8,  hitstop: 0.06 }, // v10：扫腿（下+轻击），破站防，只认蹲防
     heavy:   { damage: 16, range: 122, startup: 0.32, active: 0.11, recovery: 0.38, hitstun: 0.52, blockstun: 0.26, knockback: 380, energy: 12, hitstop: 0.12 },
     special: { damage: 28, range: 90,  startup: 0.30, active: 0.12, recovery: 0.55, hitstun: 0.80, blockstun: 0.34, knockback: 560, energy: 0,  hitstop: 0.18, waveSpeed: 620, waveRange: 560 },
     airLight:{ damage: 8,  range: 92,  startup: 0.09, active: 0.15, recovery: 0.12, hitstun: 0.34, blockstun: 0.18, knockback: 140, energy: 8,  hitstop: 0.06 },
@@ -89,3 +91,4 @@ export const MATCH_END_DELAY = 1.2;
 export const START_BUTTON = { x: 490, y: 600, w: 300, h: 64 };
 export const REMATCH_BUTTON = { x: 440, y: 590, w: 400, h: 64 };
 export const TITLE_BUTTON = { x: 490, y: 672, w: 300, h: 48 };
+export const MODE_ROW = { x: 440, y: 744, w: 400, h: 32 }; // 标题画面模式切换行（点击切换双人对战 / 对战电脑）

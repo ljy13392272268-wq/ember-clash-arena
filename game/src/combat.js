@@ -37,7 +37,9 @@ export function facingOpponent(a, b) {
 // （约脚底上 95px），两者差 ≤90px 才算打到——跳起 116px 的对手，
 // 地面平砍够不着；空中轻击单独判，脚底或手部任一对上躯干中心就算打到，
 // 跳跃顶点也能打中站地对手，落地后继续的招贴地打完；空中被击中时火花位置用 defender.y 算，跟着身体走。
-export function resolveCombat(attacker, defender, fx, combo = null) {
+// 第 10 轮反馈标签：now 是主循环的 game.time；defender.blockPressT（格挡键按下时刻）
+// 与 defender.lastWhiffT（上一招打空时刻）由主循环每帧写到受击方身上。
+export function resolveCombat(attacker, defender, fx, combo = null, now = 0) {
   if (!attacker.attackIsActive() || attacker.attackHasHit) return null;
   const move = attacker.def.moves[attacker.attackKind];
   const dist = Math.abs(defender.x - attacker.x);
@@ -57,6 +59,12 @@ export function resolveCombat(attacker, defender, fx, combo = null) {
   // 连段是否续上（第 7 轮 P2-2）：只看受击方是否还在硬直里，不只看 0.8s 窗口。
   // 必须在 takeHit 之前取：takeHit 会把状态重置为 hit、stateT 清零。
   const inHitstun = defender.state === 'hit' && defender.stateT < (defender.hitstun || 0.3);
+  // 反击判定（第 10 轮反馈标签）：受击方正在出招前摇（stateT < startup）时被命中。
+  // 必须在 takeHit 之前取（takeHit 会把状态重置为 hit、stateT 清零）。
+  const defMove = defender.state === 'attack' && defender.attackKind ? defender.def.moves[defender.attackKind] : null;
+  const isCounter = !!defMove && defender.stateT < defMove.startup;
+  // 打空惩罚（第 10 轮反馈标签）：受击方上一招打空（自然结束未命中）后 0.5s 内被命中。
+  const isWhiffPunish = (now - (defender.lastWhiffT ?? -Infinity)) <= 0.5;
   // 连段伤害递减（第 7 轮 P0-1）：同一 combo 的第 n 段 ×0.9^(n-1)，最低 40%。
   // combo 是主循环传进来的命中前状态；续不上的命中按第 1 段算（×1），
   // 与 registerHit 的续连判定是同一条件，不会出现“断连了还吃折扣”。
@@ -66,7 +74,11 @@ export function resolveCombat(attacker, defender, fx, combo = null) {
   }
   const dmg = damageScale === 1 ? move.damage : Math.max(1, Math.round(move.damage * damageScale));
   const hitMove = damageScale === 1 ? move : { ...move, damage: dmg };
-  const blocked = defender.blocking && facingOpponent(defender, attacker) && defender.onGround;
+  // v10 扫腿：只认蹲防才算格挡（擦伤），站防直接吃满伤害。
+  const isSweep = attacker.attackKind === 'sweep';
+  const blocked = isSweep
+    ? (defender.crouchBlock && facingOpponent(defender, attacker) && defender.onGround)
+    : (defender.blocking && facingOpponent(defender, attacker) && defender.onGround);
   // attackHasHit 是“同一招只命中一次”的防重入 guard，必须置 true；
   // 轻击取消窗口另用 attackHitBlocked 判断（第 7 轮 P2-5：格挡后不取消）。
   attacker.attackHasHit = true;
@@ -92,6 +104,17 @@ export function resolveCombat(attacker, defender, fx, combo = null) {
     // 比剑尖 645 低 15px。放宽到 defender.y + 4，落地帧火花落到脚底高度。
     hy = Math.max(defender.y - 150, Math.min(attacker.y, defender.y + 4));
   }
+  // 帧优势（第 10 轮反馈标签）：受击方硬直 − 攻击者剩余收招，换算成帧（60fps）。
+  // takeHit 已把 defender.hitstun 置为本次硬直（格挡时为 blockstun）。
+  const moveTotal = move.startup + move.active + move.recovery;
+  const advFrames = Math.round((defender.hitstun - (moveTotal - attacker.stateT)) * 60);
+  // 完美格挡（第 10 轮）：格挡键按下 6 帧（0.1s）内挡住攻击 → 能量 +10；
+  // 扫腿只能蹲防，完美格挡对扫腿无效。
+  const perfect = blocked && !isSweep && (now - (defender.blockPressT ?? -Infinity)) <= 0.1;
+  if (perfect) {
+    defender.energy = Math.min(ENERGY_MAX, defender.energy + 10);
+    fx.floatBig(hx, hy - 110, 'PERFECT BLOCK!', '#7fd4ff');
+  }
   if (blocked) {
     fx.sparks(hx, hy, '#7fd4ff', 10);
     fx.floatText(hx, hy - 30, '格挡', '#9fdcff');
@@ -105,7 +128,7 @@ export function resolveCombat(attacker, defender, fx, combo = null) {
     if (attacker.attackKind === 'special') fx.shake(SHAKE_SPECIAL);
     if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
   }
-  return { kind: attacker.attackKind, blocked, damage: blocked ? Math.max(1, Math.round(dmg * 0.15)) : dmg, inHitstun };
+  return { kind: attacker.attackKind, blocked, damage: blocked ? Math.max(1, Math.round(dmg * 0.15)) : dmg, inHitstun, isCounter, isWhiffPunish, advFrames, hx, hy, perfect };
 }
 
 // 奥林绝招打出的地面冲击波与对手的碰撞：跳起来躲得掉。
@@ -144,7 +167,7 @@ export function resolveWaves(waves, defender, fx, combo = null) {
         fx.shake(SHAKE_SPECIAL);
       }
       if (!defender.alive) { fx.hitstop(HITSTOP_KO); fx.shake(SHAKE_KO); }
-      hits.push({ owner: w.owner, defender, blocked, inHitstun });
+      hits.push({ owner: w.owner, defender, blocked, inHitstun, damage: blocked ? Math.max(1, Math.round(dmg * 0.15)) : dmg, kind: 'special' });
     }
   }
   return hits;

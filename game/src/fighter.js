@@ -29,6 +29,7 @@ export class Fighter {
     this.attackHitBlocked = false; // 本次攻击是否被格挡（第 7 轮 P2-5：格挡后不取消）
     this.onGround = true;
     this.blocking = false;
+    this.crouchBlock = false; // 是否蹲防（格挡 + 按住后退方向；第 10 轮扫腿只认蹲防）
     this.dashT = 0;
     this.dashDir = 0;
     this.flashT = 0;
@@ -54,6 +55,9 @@ export class Fighter {
 
   takeHit(move, attackerFacing, blocked) {
     if (this.state === 'ko') return;
+    // 受击即不再格挡：清掉 stale 标志，免得硬直里下一击误判为格挡。
+    this.blocking = false;
+    this.crouchBlock = false;
     const armor = ARMOR_HITSTUN_FACTOR[this.def.id];
     if (blocked) {
       const chip = Math.max(1, Math.round(move.damage * 0.15));
@@ -128,6 +132,8 @@ export class Fighter {
 
     // 格挡：按住且在地面、未出招时才成立
     this.blocking = Boolean(intent.block && this.onGround && this.state !== 'attack');
+    // 蹲防 = 格挡 + 按住后退方向（与朝向相反的移动键）；扫腿只认蹲防。
+    this.crouchBlock = Boolean(this.blocking && intent.move === -this.facing);
     if (this.blocking) {
       this.state = 'block';
       this.vx = 0;

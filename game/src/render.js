@@ -1,7 +1,7 @@
 // render.js — 画面渲染：两名格斗家的剪影、血条能量条倒计时、火花与飘字、
 // 回合牌、胜者大字、标题画面。所有图都是现画的矢量造型，没有贴图。
 
-import { CANVAS_W, CANVAS_H, GROUND_Y, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON } from './config.js';
+import { CANVAS_W, CANVAS_H, GROUND_Y, START_BUTTON, REMATCH_BUTTON, TITLE_BUTTON, ROUNDS_TO_WIN, KIRA, OLIN } from './config.js';
 
 export class Particles {
   constructor() { this.list = []; }
@@ -35,17 +35,21 @@ export class Particles {
 
 export class FloatTexts {
   constructor() { this.list = []; }
-  add(x, y, text, color) { this.list.push({ x, y, text, color, t: 0 }); }
+  add(x, y, text, color) { this.list.push({ x, y, text, color, t: 0, size: 26 }); }
+  // 第 10 轮：小字（帧优势 ±Nf ON HIT，16px）与大字（反馈标签/完美格挡，44px，停留 1.3s）
+  addSmall(x, y, text, color) { this.list.push({ x, y, text, color, t: 0, size: 16 }); }
+  addBig(x, y, text, color) { this.list.push({ x, y, text, color, t: 0, size: 44, life: 1.3 }); }
   update(dt) {
     for (const f of this.list) { f.t += dt; f.y -= 55 * dt; }
-    this.list = this.list.filter((f) => f.t < 0.9);
+    this.list = this.list.filter((f) => f.t < (f.life || 0.9));
   }
   draw(ctx) {
     ctx.textAlign = 'center';
     for (const f of this.list) {
-      ctx.globalAlpha = Math.max(0, 1 - f.t / 0.9);
-      ctx.font = 'bold 26px sans-serif';
-      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      const life = f.life || 0.9;
+      ctx.globalAlpha = Math.max(0, 1 - f.t / life);
+      ctx.font = `bold ${f.size}px sans-serif`;
+      ctx.lineWidth = f.size >= 44 ? 6 : 4; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
       ctx.strokeText(f.text, f.x, f.y);
       ctx.fillStyle = f.color;
       ctx.fillText(f.text, f.x, f.y);
@@ -151,15 +155,24 @@ export function drawFighter(ctx, f, t) {
   const lean = f.state === 'hit' ? -dir * 0.22 : f.state === 'attack' ? dir * 0.10 : 0;
   ctx.rotate(lean);
 
-  const hipY = slim ? -58 : -62;
-  const shoulderY = slim ? -104 : -108;
-  const headY = slim ? -128 : -132;
+  // v10 扫腿：身体下沉 20px（髋/肩/头都往脚底靠），摆低身姿。
+  const crouch = (f.state === 'attack' && f.attackKind === 'sweep') ? 20 : 0;
+  const hipY = (slim ? -58 : -62) + crouch;
+  const shoulderY = (slim ? -104 : -108) + crouch;
+  const headY = (slim ? -128 : -132) + crouch;
   const headR = slim ? 15 : 17;
 
   // 腿
   const legSwing = f.state === 'walk' ? Math.sin(f.walkPhase) * 14 : f.state === 'dash' ? 18 : 4;
   const legLen = slim ? 58 : 56;
-  if (f.state === 'attack' && f.attackKind === 'airLight') {
+  if (f.state === 'attack' && f.attackKind === 'sweep') {
+    // 扫腿：前腿贴地向前伸出，后腿屈膝撑地；靴子跟脚走。
+    limb(ctx, 0, hipY, dir * 48, -4, slim ? 9 : 12, c.dark);
+    limb(ctx, 0, hipY, -dir * 16, -2, slim ? 9 : 12, c.dark);
+    ctx.fillStyle = c.dark;
+    ctx.fillRect(dir * 44, -10, 14, 8);
+    ctx.fillRect(-dir * 22, -8, 14, 8);
+  } else if (f.state === 'attack' && f.attackKind === 'airLight') {
     // 飞踢：前腿向下蹬出，脚尖到脚底附近；后腿收起。判定走脚底，
     // 腿也要落到脚底高度，否则画面和判定用的不是同一条肢体。
     limb(ctx, 0, hipY, -dir * 10, 0, slim ? 9 : 12, c.dark);
@@ -305,6 +318,10 @@ function drawArms(ctx, f, c, shoulderY, slim, t) {
       };
       back = { x: dir * 8, y: shoulderY + 34 };
       if (slim) weapon = { x1: front.x, y1: front.y, x2: front.x + dir * 30, y2: front.y + 12 };
+    } else if (kind === 'sweep') {
+      // 扫腿：前臂贴地向前探，后臂撑地；腿才是武器，剑/拳不参与。
+      front = { x: dir * 34, y: shoulderY + 42 };
+      back = { x: -dir * 14, y: shoulderY + 40 };
     } else {
       const reach = (kind === 'light' ? 46 : kind === 'heavy' ? 62 : 58) * (0.4 + 0.6 * phase);
       front = { x: dir * (18 + reach), y: shoulderY + (kind === 'heavy' ? 6 : 18) };
@@ -351,14 +368,26 @@ function drawArms(ctx, f, c, shoulderY, slim, t) {
   }
 }
 
-// 血条、能量槽、倒计时、回合胜点；muted 时右上角显示静音图标
-export function drawHUD(ctx, a, b, secondsLeft, round, muted) {
+// 血条、能量槽、倒计时、回合胜点；muted 时右上角显示静音图标；cpuMode 时 P2 名旁标 CPU；
+// lastAdv 是双方上次命中招式 + 帧优势 [{kind, adv} | null]（第 10 轮，学 T5）。
+export function drawHUD(ctx, a, b, secondsLeft, round, muted, cpuMode = false, lastAdv = [null, null]) {
   ctx.save();
   ctx.textAlign = 'left';
   // 绮罗血条（左）
   bar(ctx, 40, 26, 480, 26, a.hp / a.maxHp, '#ff5a3c', '#7a1508', false);
   // 奥林血条（右）
   bar(ctx, 760, 26, 480, 26, b.hp / b.maxHp, '#7fa8bc', '#1d303c', true);
+  // 血条印数字（第 10 轮，学 T2）：当前血量 / 上限，居中印在条上。
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.strokeText(a.hp + ' / ' + a.maxHp, 280, 45);
+  ctx.strokeText(b.hp + ' / ' + b.maxHp, 1000, 45);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(a.hp + ' / ' + a.maxHp, 280, 45);
+  ctx.fillText(b.hp + ' / ' + b.maxHp, 1000, 45);
+  ctx.textAlign = 'left'; // 血条数字用了居中对齐，用完立即恢复——“绮罗 KIRA”
+  // 依赖继承的 left 对齐，漏恢复会让它居中在 x=88 压到 P1 角标上（第 10 轮目视发现）。
   // 名字 + P1/P2 角标
   ctx.font = 'bold 20px sans-serif';
   playerTag(ctx, 44, 58, 'P1', '#ffc93d');
@@ -368,6 +397,17 @@ export function drawHUD(ctx, a, b, secondsLeft, round, muted) {
   ctx.fillStyle = '#a8c8d8';
   ctx.fillText('奥林 OLIN', 1192, 78);
   playerTag(ctx, 1200, 58, 'P2', '#9fd8e8');
+  // VS CPU：P2 是电脑时在名字左侧标 CPU（第 10 轮）
+  if (cpuMode) {
+    ctx.fillStyle = '#9fd8e8';
+    ctx.beginPath();
+    ctx.roundRect(1036, 58, 48, 22, 5);
+    ctx.fill();
+    ctx.fillStyle = '#1d1420';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('CPU', 1060, 74);
+  }
   // 倒计时
   ctx.textAlign = 'center';
   ctx.fillStyle = '#1d1420';
@@ -376,15 +416,32 @@ export function drawHUD(ctx, a, b, secondsLeft, round, muted) {
   ctx.fillStyle = secondsLeft <= 10 ? '#ff5a3c' : '#ffe9b0';
   ctx.font = 'bold 30px sans-serif';
   ctx.fillText(String(Math.max(0, Math.ceil(secondsLeft))), 640, 55);
+  // 决胜局标签（第 10 轮，学 T4/T8）：任一方再赢一局即夺冠时，计时下方写 FINAL ROUND。
+  // 胜场金色圆点已在血条下（pips，y=122），本项只补这一行字。
+  if (a.wins >= ROUNDS_TO_WIN - 1 || b.wins >= ROUNDS_TO_WIN - 1) {
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#ffc93d';
+    ctx.fillText('FINAL ROUND', 640, 96);
+  }
   // 能量槽 + 标签（标签放条的旁边，不再压在条下方老远）
   energyBar(ctx, 40, 88, 300, 10, a.energy / 100, '#ffc93d');
   energyBar(ctx, 940, 88, 300, 10, b.energy / 100, '#9fd8e8');
   ctx.font = '12px sans-serif';
   ctx.fillStyle = '#e8d8b0';
   ctx.textAlign = 'left';
-  ctx.fillText('能量 ENERGY', 348, 98);
+  // 能量条旁印百分比（第 10 轮，学 T2/T5）
+  ctx.fillText('能量 ENERGY ' + Math.round(a.energy) + '%', 348, 98);
   ctx.textAlign = 'right';
-  ctx.fillText('能量 ENERGY', 932, 98);
+  ctx.fillText('能量 ENERGY ' + Math.round(b.energy) + '%', 932, 98);
+  // 逐招帧优势小字（第 10 轮，学 T5）：上次命中招式名 + 帧优势，印在能量条下。
+  const moveName = { light: 'LIGHT 轻击', heavy: 'HEAVY 重击', sweep: 'SWEEP 扫腿', airLight: 'AIR 空轻', special: 'SPECIAL 绝招' };
+  const fmtAdv = (adv) => (adv >= 0 ? '+' : '') + adv + 'f';
+  ctx.font = '13px sans-serif';
+  ctx.fillStyle = '#c9b48a';
+  ctx.textAlign = 'left';
+  if (lastAdv[0]) ctx.fillText(moveName[lastAdv[0].kind] + ' ' + fmtAdv(lastAdv[0].adv), 40, 110);
+  ctx.textAlign = 'right';
+  if (lastAdv[1]) ctx.fillText(moveName[lastAdv[1].kind] + ' ' + fmtAdv(lastAdv[1].adv), 1240, 110);
   // 回合胜点
   pips(ctx, 44, 122, a.wins, '#ffc93d');
   pips(ctx, 1236, 122, b.wins, '#9fd8e8');
@@ -553,7 +610,57 @@ function controlsText(ctx) {
   ctx.restore();
 }
 
-export function drawTitle(ctx, a, b, t, mouse) {
+// 标题屏招式表（第 10 轮，学 T3/T4/T6）：5 招的 STARTUP / RECOVER / REACH / DMG，
+// 数值全部取自 config.js（KIRA / OLIN 两列，帧数 = 秒 × 60 四舍五入），现算现画。
+// 标题屏底部已被按键 + 规则占满，表放在标题与按键之间的空档（y 280–452）。
+function drawMoveTable(ctx) {
+  const rows = [
+    ['LIGHT 轻击', 'light'],
+    ['HEAVY 重击', 'heavy'],
+    ['SWEEP 扫腿', 'sweep'],
+    ['AIR 空轻', 'airLight'],
+    ['SPECIAL 绝招', 'special'],
+  ];
+  const f = (sec) => Math.round(sec * 60) + 'f';
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('MOVE TABLE · 招式表（绮罗 / 奥林）', 640, 280);
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillStyle = '#c9b48a';
+  ctx.textAlign = 'left';
+  ctx.fillText('MOVE', 400, 300);
+  ctx.textAlign = 'center';
+  // 列宽收紧 50px：DMG 列原在 x=860，正压在舞台落日上发白看不清，左移至 810。
+  ctx.fillText('STARTUP', 560, 300);
+  ctx.fillText('RECOVER', 650, 300);
+  ctx.fillText('REACH', 740, 300);
+  ctx.fillText('DMG', 810, 300);
+  ctx.font = '15px sans-serif';
+  rows.forEach(([label, m], i) => {
+    const y = 320 + i * 20;
+    ctx.fillStyle = '#e8d8b0';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, 400, y);
+    ctx.textAlign = 'center';
+    ctx.fillText(f(KIRA.moves[m].startup) + ' / ' + f(OLIN.moves[m].startup), 560, y);
+    ctx.fillText(f(KIRA.moves[m].recovery) + ' / ' + f(OLIN.moves[m].recovery), 650, y);
+    ctx.fillText(KIRA.moves[m].range + ' / ' + OLIN.moves[m].range, 740, y);
+    ctx.fillText(KIRA.moves[m].damage + ' / ' + OLIN.moves[m].damage, 810, y);
+  });
+  // 脚注：扫腿蹲防口径 + 特性行（T4 式跑马灯）
+  ctx.font = '14px sans-serif';
+  ctx.fillStyle = '#c9b48a';
+  ctx.textAlign = 'center';
+  ctx.fillText('扫腿破站防，蹲防可挡：后退方向 + 格挡', 640, 426);
+  ctx.font = 'bold 15px sans-serif';
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillText('2 FIGHTERS · 60S · BEST OF 3 · SWEEP BEATS GUARD · VS CPU', 640, 452);
+  ctx.restore();
+}
+
+export function drawTitle(ctx, a, b, t, mouse, cpuMode = false) {
   ctx.save();
   ctx.textAlign = 'center';
   // 标题（描边用圆角连接，M 的尖顶不再拉出黑刺）
@@ -574,19 +681,27 @@ export function drawTitle(ctx, a, b, t, mouse) {
   ctx.font = '18px sans-serif';
   ctx.fillStyle = '#c9b48a';
   ctx.fillText('原创双人对战格斗 · 余烬山脊', 640, 224);
+  drawMoveTable(ctx);
   controlsText(ctx);
   // 绝招数值与规则（第 6 轮后补：标题画面写清规则，裁判只看标题也能读懂玩法）
   ctx.font = '18px sans-serif';
   ctx.fillStyle = '#c9b48a';
   ctx.fillText('绝招：绮罗突进 22 伤 · 奥林冲击波 28 伤（50 能量）', 640, 700);
-  ctx.fillText('格挡只受 15% 擦伤 · 连击：硬直未消时再次命中可续连', 640, 730);
+  // 第 10 轮：完美格挡口径写进规则行（6 帧内 +10 能量，对扫腿无效），与 combat.js 一致；
+  // 扫腿蹲防口径已移到招式表脚注，规则行只留格挡/完美格挡/连击。
+  ctx.fillText('格挡 15% 擦伤 · 完美格挡 6 帧内 +10 能量（对扫腿无效）· 连击：硬直未消再命中可续连', 640, 730);
+  ctx.fillText(cpuMode ? '模式：对战电脑 · 电脑操控奥林 [按 C 或点这里切换]' : '模式：双人对战 · 按 C 或点这里切换对战电脑', 640, 760);
   const hover = mouse.x >= START_BUTTON.x && mouse.x <= START_BUTTON.x + START_BUTTON.w &&
     mouse.y >= START_BUTTON.y && mouse.y <= START_BUTTON.y + START_BUTTON.h;
   drawButton(ctx, START_BUTTON, '开始对战 ▶', hover);
   ctx.restore();
 }
 
-export function drawMatchEnd(ctx, winner, a, b, mouse, maxCombo) {
+// 终场画面：胜者 + 比分 + 赛后统计表 + 逐回合行（第 10 轮，学 T3/T6）。
+// stats = { hits:[,], damage:[,], blocked:[,], counters:[,] }（本场累计），
+// roundLog = [{ round, winner: 中文名或 '平局', reason: 'ko' | 'time' }]。
+// BEST COMBO 用 maxCombo（第 9 轮已验证的“最高连击”同一对数），不再单独印一行。
+export function drawMatchEnd(ctx, winner, a, b, mouse, maxCombo, stats, roundLog) {
   ctx.save();
   ctx.fillStyle = 'rgba(16, 8, 12, 0.72)';
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -596,19 +711,46 @@ export function drawMatchEnd(ctx, winner, a, b, mouse, maxCombo) {
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(0,0,0,0.85)';
   const title = winner.def.nameZh + ' 获胜';
-  ctx.strokeText(title, 640, 250);
+  ctx.strokeText(title, 640, 240);
   ctx.fillStyle = winner.def.id === 'kira' ? '#ff8a3d' : '#9fd8e8';
-  ctx.fillText(title, 640, 250);
+  ctx.fillText(title, 640, 240);
   ctx.font = '30px sans-serif';
   ctx.fillStyle = '#ffe9b0';
-  ctx.fillText(winner.def.name + ' WINS THE MATCH', 640, 300);
+  ctx.fillText(winner.def.name + ' WINS THE MATCH', 640, 285);
   ctx.font = '24px sans-serif';
   ctx.fillStyle = '#e8d8b0';
-  ctx.fillText(`回合比分 ${a.wins} : ${b.wins}　·　${a.def.nameZh} ${a.wins} 胜 — ${b.def.nameZh} ${b.wins} 胜`, 640, 350);
-  if (maxCombo) {
-    ctx.font = '22px sans-serif';
+  ctx.fillText(`回合比分 ${a.wins} : ${b.wins}　·　${a.def.nameZh} ${a.wins} 胜 — ${b.def.nameZh} ${b.wins} 胜`, 640, 325);
+  // 赛后统计表
+  if (stats) {
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillStyle = '#ffd76a';
+    ctx.fillText('绮罗 KIRA', 480, 360);
+    ctx.fillText('奥林 OLIN', 800, 360);
+    const rows = [
+      ['HITS', stats.hits[0], stats.hits[1]],
+      ['DAMAGE', stats.damage[0], stats.damage[1]],
+      ['BLOCKED', stats.blocked[0], stats.blocked[1]],
+      ['COUNTERS', stats.counters[0], stats.counters[1]],
+      ['BEST COMBO', maxCombo ? maxCombo[0] : 0, maxCombo ? maxCombo[1] : 0],
+    ];
+    ctx.font = '18px sans-serif';
+    rows.forEach(([name, v1, v2], i) => {
+      const y = 382 + i * 22;
+      ctx.fillStyle = '#e8d8b0';
+      ctx.fillText(String(v1), 480, y);
+      ctx.fillText(String(v2), 800, y);
+      ctx.fillStyle = '#c9b48a';
+      ctx.fillText(name, 640, y);
+    });
+  }
+  // 逐回合行（最多 3 行，取最后 3 回合）
+  if (roundLog && roundLog.length) {
+    ctx.font = '16px sans-serif';
     ctx.fillStyle = '#c9b48a';
-    ctx.fillText(`最高连击　绮罗 ${maxCombo[0]} 连 · 奥林 ${maxCombo[1]} 连`, 640, 392);
+    roundLog.slice(-3).forEach((r, i) => {
+      const how = r.reason === 'ko' ? 'K.O.' : r.reason === 'time' ? 'TIME' : 'DRAW';
+      ctx.fillText(`Round ${r.round}: ${r.winner} — ${how}`, 640, 498 + i * 20);
+    });
   }
   const hover = mouse.x >= REMATCH_BUTTON.x && mouse.x <= REMATCH_BUTTON.x + REMATCH_BUTTON.w &&
     mouse.y >= REMATCH_BUTTON.y && mouse.y <= REMATCH_BUTTON.y + REMATCH_BUTTON.h;
